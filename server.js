@@ -336,11 +336,14 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true, app: 'FrndConnect', users: db.users.length });
   }
 
-  // Auth: Demo Login (Male User or Female Listener)
+  // Auth: Demo Login (Male User, Female Listener, or Admin)
   if (method === 'POST' && pathname === '/api/auth/demo') {
     const body = await readJsonBody(req);
-    const targetRole = body.role === 'listener' ? 'listener' : 'user';
-    const targetId = targetRole === 'listener' ? 'listener_divya' : 'user_karthik';
+    const targetId = body.role === 'admin'
+      ? 'user_admin'
+      : body.role === 'listener'
+        ? 'listener_divya'
+        : 'user_karthik';
     const user = db.users.find((u) => u.id === targetId);
     if (!user) return sendJson(res, 404, { error: 'Demo account unavailable' });
     const { cookie, token } = createSessionCookie(user.id);
@@ -438,6 +441,9 @@ async function handleApi(req, res, urlObj) {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       return sendJson(res, 401, { error: 'Invalid email or password' });
     }
+    if (user.suspended) {
+      return sendJson(res, 403, { error: 'Your account has been suspended by Admin.' });
+    }
     const { cookie, token } = createSessionCookie(user.id);
     return sendJson(res, 200, { user: sanitizeUser(user, true), token }, { 'Set-Cookie': cookie });
   }
@@ -457,6 +463,9 @@ async function handleApi(req, res, urlObj) {
   const me = getAuthUser(req);
   if (!me) {
     return sendJson(res, 401, { error: 'Authentication required' });
+  }
+  if (me.suspended) {
+    return sendJson(res, 403, { error: 'Account suspended by Admin' });
   }
 
   // Real-time SSE Stream
@@ -542,7 +551,7 @@ async function handleApi(req, res, urlObj) {
 
     const statusRank = { online: 0, busy: 1, offline: 2 };
     const listeners = db.users
-      .filter((u) => u.role === 'listener' && u.id !== me.id && !isBlockedBetween(me.id, u.id))
+      .filter((u) => u.role === 'listener' && !u.suspended && u.id !== me.id && !isBlockedBetween(me.id, u.id))
       .filter((u) => !status || u.status === status)
       .filter((u) => !lang || (u.languages || []).some((l) => l.toLowerCase() === lang))
       .filter((u) => !topic || (u.topics || []).some((t) => t.toLowerCase().includes(topic)))
@@ -637,6 +646,7 @@ async function handleApi(req, res, urlObj) {
       id: `tx_${crypto.randomUUID().slice(0, 8)}`,
       userId: me.id,
       type: 'payout',
+      payoutStatus: 'pending',
       amount: -amount,
       label: `Payout Requested (${amount} Coins → ₹${Math.round(amount * 0.8)})`,
       createdAt: Date.now()
@@ -1128,6 +1138,224 @@ async function handleApi(req, res, urlObj) {
         payload: body.payload
       });
       return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // Admin Panel Endpoints
+  if (pathname.startsWith('/api/admin/')) {
+    if (me.role !== 'admin') {
+      return sendJson(res, 403, { error: 'Admin access required' });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/overview') {
+      const usersList = db.users.filter((u) => u.role !== 'admin');
+      const maleUsers = usersList.filter((u) => u.role === 'user');
+      const listeners = usersList.filter((u) => u.role === 'listener');
+      const onlineListeners = listeners.filter((u) => u.status === 'online' && !u.suspended);
+      const activeCalls = db.calls.filter((c) => c.status === 'active' || c.status === 'ringing');
+      const liveNow = (db.liveStreams || []).filter((s) => s.status === 'live').map(buildLiveSummary).filter(Boolean);
+      const totalRevenueInr = db.transactions
+        .filter((t) => t.type === 'recharge' && t.priceInr)
+        .reduce((sum, t) => sum + Number(t.priceInr || 0), 0);
+      const totalCallCoins = db.calls.reduce((sum, c) => sum + Number(c.coinsCharged || 0), 0);
+      const openReports = (db.reports || []).filter((r) => r.status !== 'resolved');
+      const payouts = db.transactions.filter((t) => t.type === 'payout');
+
+      const userMap = new Map(db.users.map((u) => [u.id, u]));
+      return sendJson(res, 200, {
+        stats: {
+          totalUsers: maleUsers.length,
+          totalListeners: listeners.length,
+          onlineListeners: onlineListeners.length,
+          activeCalls: activeCalls.length,
+          totalCalls: db.calls.length,
+          liveNow: liveNow.length,
+          totalRevenueInr,
+          totalCallCoins,
+          openReports: openReports.length,
+          pendingPayouts: payouts.filter((p) => p.payoutStatus !== 'paid').length
+        },
+        users: usersList
+          .map((u) => sanitizeUser(u, true))
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
+        calls: db.calls
+          .slice()
+          .sort((a, b) => b.startedAt - a.startedAt)
+          .slice(0, 60)
+          .map((c) => ({
+            ...c,
+            callerName: userMap.get(c.callerId)?.name || c.callerId,
+            listenerName: userMap.get(c.listenerId)?.name || c.listenerId
+          })),
+        liveStreams: liveNow,
+        transactions: db.transactions
+          .slice()
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, 60)
+          .map((t) => ({
+            ...t,
+            userName: userMap.get(t.userId)?.name || t.userId
+          })),
+        reports: (db.reports || [])
+          .slice()
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .map((r) => ({
+            ...r,
+            status: r.status || 'open',
+            reporterName: userMap.get(r.reporterId)?.name || r.reporterId,
+            targetName: userMap.get(r.targetId)?.name || r.targetId
+          }))
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/users') {
+      const body = await readJsonBody(req);
+      const name = String(body.name || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || 'demo1234');
+      const role = body.role === 'user' ? 'user' : 'listener';
+      const age = Math.max(18, Math.min(99, Number(body.age || 24)));
+      const city = String(body.city || 'Chennai').trim();
+      if (!name || !email.includes('@')) return sendJson(res, 400, { error: 'Name and valid email required' });
+      if (db.users.some((u) => u.email.toLowerCase() === email)) {
+        return sendJson(res, 409, { error: 'Email already exists' });
+      }
+      const femalePool = ['/avatars/divya.jpg', '/avatars/priya.jpg', '/avatars/aishwarya.jpg', '/avatars/nandini.jpg', '/avatars/maya.jpg'];
+      const id = `${role}_${crypto.randomUUID().slice(0, 8)}`;
+      const created = {
+        id,
+        email,
+        passwordHash: hashPassword(password),
+        name,
+        age,
+        role,
+        gender: role === 'listener' ? 'female' : 'male',
+        city,
+        bio: String(body.bio || (role === 'listener' ? 'Friendly listener ready for calls!' : 'FrndConnect member')),
+        languages: Array.isArray(body.languages) && body.languages.length ? body.languages : ['Tamil', 'English'],
+        topics: Array.isArray(body.topics) && body.topics.length ? body.topics : ['Friendship', 'Casual Chat'],
+        avatar: role === 'listener' ? femalePool[name.length % femalePool.length] : '/avatars/karthik.jpg',
+        verified: true,
+        suspended: false,
+        isBot: Boolean(body.isBot),
+        coins: role === 'user' ? Number(body.coins ?? 200) : 0,
+        earnedCoins: 0,
+        favorites: [],
+        createdAt: Date.now()
+      };
+      if (role === 'listener') {
+        created.status = 'online';
+        created.audioEnabled = true;
+        created.videoEnabled = true;
+        created.audioRate = Math.max(5, Number(body.audioRate || 15));
+        created.videoRate = Math.max(10, Number(body.videoRate || 30));
+        created.rating = 5.0;
+        created.ratingCount = 0;
+        created.totalCalls = 0;
+      }
+      db.users.push(created);
+      saveStore(db);
+      return sendJson(res, 201, { user: sanitizeUser(created, true) });
+    }
+
+    const adminUserUpdate = pathname.match(/^\/api\/admin\/users\/([^/]+)\/update$/);
+    if (adminUserUpdate && method === 'POST') {
+      const uid = adminUserUpdate[1];
+      const target = db.users.find((u) => u.id === uid);
+      if (!target || target.role === 'admin') return sendJson(res, 404, { error: 'User not found' });
+      const body = await readJsonBody(req);
+      if (body.verified !== undefined) target.verified = Boolean(body.verified);
+      if (body.suspended !== undefined) {
+        target.suspended = Boolean(body.suspended);
+        if (target.suspended) {
+          for (const [tok, userId] of sessions.entries()) {
+            if (userId === target.id) sessions.delete(tok);
+          }
+          if (target.role === 'listener') target.status = 'offline';
+        }
+      }
+      if (body.addCoins !== undefined) {
+        const delta = Number(body.addCoins);
+        if (!Number.isNaN(delta) && delta !== 0) {
+          target.coins = Math.max(0, (target.coins || 0) + delta);
+          db.transactions.push({
+            id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+            userId: target.id,
+            type: 'recharge',
+            amount: delta,
+            priceInr: 0,
+            label: `Admin Adjustment (${delta >= 0 ? '+' : ''}${delta} Coins)`,
+            createdAt: Date.now()
+          });
+          emitEvent(target.id, 'wallet_update', { coins: target.coins });
+        }
+      }
+      if (body.audioRate !== undefined && target.role === 'listener') {
+        target.audioRate = Math.max(5, Number(body.audioRate));
+      }
+      if (body.videoRate !== undefined && target.role === 'listener') {
+        target.videoRate = Math.max(10, Number(body.videoRate));
+      }
+      if (['online', 'busy', 'offline'].includes(body.status) && target.role === 'listener') {
+        target.status = body.status;
+      }
+      saveStore(db);
+      return sendJson(res, 200, { user: sanitizeUser(target, true) });
+    }
+
+    const adminUserDelete = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+    if (adminUserDelete && method === 'DELETE') {
+      const uid = adminUserDelete[1];
+      if (uid === me.id) return sendJson(res, 400, { error: 'Cannot delete yourself' });
+      const idx = db.users.findIndex((u) => u.id === uid && u.role !== 'admin');
+      if (idx === -1) return sendJson(res, 404, { error: 'User not found' });
+      db.users.splice(idx, 1);
+      for (const [tok, userId] of sessions.entries()) {
+        if (userId === uid) sessions.delete(tok);
+      }
+      saveStore(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const adminEndLive = pathname.match(/^\/api\/admin\/live\/([^/]+)\/end$/);
+    if (adminEndLive && method === 'POST') {
+      const stream = (db.liveStreams || []).find((s) => s.id === adminEndLive[1]);
+      if (!stream) return sendJson(res, 404, { error: 'Stream not found' });
+      stream.status = 'ended';
+      stream.endedAt = Date.now();
+      saveStore(db);
+      emitBroadcast('live_ended', { streamId: stream.id });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const adminApprovePayout = pathname.match(/^\/api\/admin\/payouts\/([^/]+)\/approve$/);
+    if (adminApprovePayout && method === 'POST') {
+      const tx = db.transactions.find((t) => t.id === adminApprovePayout[1] && t.type === 'payout');
+      if (!tx) return sendJson(res, 404, { error: 'Payout not found' });
+      tx.payoutStatus = 'paid';
+      saveStore(db);
+      return sendJson(res, 200, { transaction: tx });
+    }
+
+    const adminResolveReport = pathname.match(/^\/api\/admin\/reports\/([^/]+)\/resolve$/);
+    if (adminResolveReport && method === 'POST') {
+      const rep = (db.reports || []).find((r) => r.id === adminResolveReport[1]);
+      if (!rep) return sendJson(res, 404, { error: 'Report not found' });
+      const body = await readJsonBody(req);
+      rep.status = 'resolved';
+      rep.resolvedAt = Date.now();
+      if (body.suspendTarget) {
+        const target = db.users.find((u) => u.id === rep.targetId && u.role !== 'admin');
+        if (target) {
+          target.suspended = true;
+          if (target.role === 'listener') target.status = 'offline';
+          for (const [tok, userId] of sessions.entries()) {
+            if (userId === target.id) sessions.delete(tok);
+          }
+        }
+      }
+      saveStore(db);
+      return sendJson(res, 200, { report: rep });
     }
   }
 
