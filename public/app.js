@@ -5,6 +5,16 @@ const ALL_TOPICS = [
   'Travel Stories', 'Gaming & Anime', 'Books & Poetry', 'Confidence Boost'
 ];
 
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
+  ],
+  iceCandidatePoolSize: 4
+};
+
 const state = {
   user: null,
   listeners: [],
@@ -15,11 +25,14 @@ const state = {
   wallet: { coins: 0, earnedCoins: 0, packs: [], transactions: [] },
   eventSource: null,
   activeCall: null,
+  activeCallPartner: null,
   incomingCall: null,
+  ringtoneTimer: null,
   callTimerId: null,
   callCanvasRaf: null,
   localStream: null,
   peerConn: null,
+  pendingIce: [],
   micMuted: false,
   camOff: false,
   lastEndedCall: null,
@@ -28,6 +41,7 @@ const state = {
   liveLocalStream: null,
   liveCanvasRaf: null,
   livePeerConns: new Map(),
+  livePendingIce: new Map(),
   liveMicMuted: false,
   liveCamOff: false,
   editingLangs: new Set(),
@@ -276,7 +290,7 @@ function connectRealtime() {
     $('#incoming-caller-name').textContent = `${caller.name}, ${caller.age}`;
     $('#incoming-caller-meta').textContent = `Earning rate: ${call.ratePerMin} coins/min`;
     $('#incoming-call-modal').classList.remove('hidden');
-    playTone(520, 0.25);
+    startRingtone();
   });
 
   es.addEventListener('call_accepted', (ev) => {
@@ -326,20 +340,44 @@ function connectRealtime() {
 
   es.addEventListener('webrtc_signal', async (ev) => {
     const { callId, signalType, payload } = JSON.parse(ev.data);
-    if (!state.activeCall || state.activeCall.id !== callId || !state.peerConn) return;
+    if (!state.activeCall || state.activeCall.id !== callId) return;
+
+    // Wait briefly if peerConn is still initializing local media
+    let tries = 0;
+    while (!state.peerConn && tries < 25) {
+      await new Promise((r) => setTimeout(r, 100));
+      tries++;
+    }
+    const pc = state.peerConn;
+    if (!pc) return;
+
     try {
-      if (signalType === 'offer') {
-        await state.peerConn.setRemoteDescription(new RTCSessionDescription(payload));
-        const answer = await state.peerConn.createAnswer();
-        await state.peerConn.setLocalDescription(answer);
+      if (signalType === 'ready') {
+        // Listener is ready: Caller creates and sends SDP offer now
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await api(`/api/calls/${callId}/signal`, {
+          method: 'POST',
+          body: JSON.stringify({ signalType: 'offer', payload: offer })
+        });
+      } else if (signalType === 'offer') {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload));
+        await flushPendingIce(pc, state.pendingIce);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
         await api(`/api/calls/${callId}/signal`, {
           method: 'POST',
           body: JSON.stringify({ signalType: 'answer', payload: answer })
         });
       } else if (signalType === 'answer') {
-        await state.peerConn.setRemoteDescription(new RTCSessionDescription(payload));
+        await pc.setRemoteDescription(new RTCSessionDescription(payload));
+        await flushPendingIce(pc, state.pendingIce);
       } else if (signalType === 'ice' && payload) {
-        await state.peerConn.addIceCandidate(new RTCIceCandidate(payload));
+        if (pc.remoteDescription && pc.remoteDescription.type) {
+          await pc.addIceCandidate(new RTCIceCandidate(payload));
+        } else {
+          state.pendingIce.push(payload);
+        }
       }
     } catch {
       // Ignore transient signaling errors
@@ -349,6 +387,7 @@ function connectRealtime() {
   es.addEventListener('call_ended', (ev) => {
     const { call, reason } = JSON.parse(ev.data);
     if (state.incomingCall && state.incomingCall.call.id === call.id) {
+      stopRingtone();
       $('#incoming-call-modal').classList.add('hidden');
       state.incomingCall = null;
     }
@@ -406,8 +445,16 @@ function connectRealtime() {
   es.addEventListener('live_viewer_joined', async (ev) => {
     const { streamId, viewerId } = JSON.parse(ev.data);
     if (!state.activeLiveStream || state.activeLiveStream.id !== streamId) return;
-    if (state.activeLiveStream.hostId !== state.user.id || !state.liveLocalStream) return;
-    await createLiveHostPeer(streamId, viewerId);
+    if (state.activeLiveStream.hostId !== state.user.id) return;
+    // Wait briefly if host is still opening camera/mic
+    let tries = 0;
+    while (!state.liveLocalStream && tries < 25) {
+      await new Promise((r) => setTimeout(r, 120));
+      tries++;
+    }
+    if (state.liveLocalStream) {
+      await createLiveHostPeer(streamId, viewerId);
+    }
   });
 
   es.addEventListener('live_webrtc_signal', async (ev) => {
@@ -416,14 +463,19 @@ function connectRealtime() {
     const isHost = state.activeLiveStream.hostId === state.user.id;
     try {
       if (!isHost && signalType === 'offer') {
-        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        let pc = state.livePeerConns.get(fromId);
+        if (pc) pc.close();
+        pc = new RTCPeerConnection(RTC_CONFIG);
         state.livePeerConns.set(fromId, pc);
+        if (!state.livePendingIce.has(fromId)) state.livePendingIce.set(fromId, []);
+
         pc.ontrack = (e) => {
-          const rv = $('#live-remote-video');
-          rv.srcObject = e.streams[0];
-          rv.classList.remove('hidden');
-          $('#live-audio-visual').classList.add('hidden');
-          $('#live-canvas').classList.add('hidden');
+          const stream = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+          attachRemoteMedia($('#live-remote-audio'), $('#live-remote-video'), stream, e.track, () => {
+            cancelAnimationFrame(state.liveCanvasRaf);
+            $('#live-audio-visual').classList.add('hidden');
+            $('#live-canvas').classList.add('hidden');
+          });
         };
         pc.onicecandidate = (e) => {
           if (e.candidate) {
@@ -434,6 +486,7 @@ function connectRealtime() {
           }
         };
         await pc.setRemoteDescription(new RTCSessionDescription(payload));
+        await flushPendingIce(pc, state.livePendingIce.get(fromId) || []);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await api(`/api/live/${streamId}/signal`, {
@@ -442,10 +495,18 @@ function connectRealtime() {
         });
       } else if (signalType === 'answer') {
         const pc = state.livePeerConns.get(fromId);
-        if (pc) await pc.setRemoteDescription(new RTCSessionDescription(payload));
+        if (pc) {
+          await pc.setRemoteDescription(new RTCSessionDescription(payload));
+          await flushPendingIce(pc, state.livePendingIce.get(fromId) || []);
+        }
       } else if (signalType === 'ice' && payload) {
         const pc = state.livePeerConns.get(fromId);
-        if (pc) await pc.addIceCandidate(new RTCIceCandidate(payload));
+        if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+          await pc.addIceCandidate(new RTCIceCandidate(payload));
+        } else {
+          if (!state.livePendingIce.has(fromId)) state.livePendingIce.set(fromId, []);
+          state.livePendingIce.get(fromId).push(payload);
+        }
       }
     } catch {}
   });
@@ -749,6 +810,52 @@ function playTone(freq = 440, duration = 0.2) {
   } catch {}
 }
 
+function startRingtone() {
+  stopRingtone();
+  playTone(520, 0.25);
+  state.ringtoneTimer = setInterval(() => {
+    playTone(520, 0.22);
+    setTimeout(() => playTone(660, 0.22), 240);
+  }, 1800);
+}
+
+function stopRingtone() {
+  if (state.ringtoneTimer) {
+    clearInterval(state.ringtoneTimer);
+    state.ringtoneTimer = null;
+  }
+}
+
+async function flushPendingIce(pc, queue) {
+  if (!pc || !pc.remoteDescription || !pc.remoteDescription.type) return;
+  while (queue.length) {
+    const cand = queue.shift();
+    try {
+      await pc.addIceCandidate(new RTCIceCandidate(cand));
+    } catch {}
+  }
+}
+
+function attachRemoteMedia(audioEl, videoEl, stream, track, onVideoVisible) {
+  if (audioEl && stream) {
+    if (audioEl.srcObject !== stream) {
+      audioEl.srcObject = stream;
+    }
+    audioEl.muted = false;
+    audioEl.play().catch(() => {});
+  }
+  const hasVideo = (track && track.kind === 'video') || (stream && stream.getVideoTracks().length > 0);
+  if (hasVideo && videoEl && stream) {
+    if (videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
+    }
+    videoEl.muted = true; // audio plays via dedicated <audio> element
+    videoEl.classList.remove('hidden');
+    videoEl.play().catch(() => {});
+    if (typeof onVideoVisible === 'function') onVideoVisible();
+  }
+}
+
 async function startCall(listener, type) {
   try {
     const res = await api('/api/calls/start', {
@@ -769,6 +876,8 @@ async function startCall(listener, type) {
 
 async function openCallModal(call, partner, isCaller) {
   state.activeCall = call;
+  state.activeCallPartner = partner;
+  state.pendingIce = [];
   state.micMuted = false;
   state.camOff = false;
 
@@ -784,52 +893,70 @@ async function openCallModal(call, partner, isCaller) {
   $('#btn-call-mute').classList.remove('off');
   $('#btn-call-cam').classList.remove('off');
 
+  $('#remote-audio').srcObject = null;
+  $('#remote-video').srcObject = null;
   $('#remote-video').classList.add('hidden');
   $('#remote-canvas').classList.add('hidden');
   $('#audio-stage-visual').classList.remove('hidden');
+  $('#local-video').srcObject = null;
   $('#local-video').classList.add('hidden');
 
   $('#call-modal').classList.remove('hidden');
 
-  // Attempt local media + WebRTC setup for real peer calls
+  // Attempt local mic/cam capture (gracefully falls back to receive-only if unavailable)
   try {
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       state.localStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: call.type === 'video'
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: call.type === 'video' ? { facingMode: 'user' } : false
       });
       if (call.type === 'video') {
         $('#local-video').srcObject = state.localStream;
         $('#local-video').classList.remove('hidden');
-      }
-      if (!partner.isBot) {
-        setupWebRTC(call, isCaller);
+        $('#local-video').play().catch(() => {});
       }
     }
   } catch {
-    // Graceful fallback if no microphone/camera or permission declined
+    state.localStream = null;
   }
 
-  if (call.status === 'active') {
-    onCallConnected(partner);
+  // Always initialize WebRTC for real peer calls, even if local media was unavailable
+  if (!partner.isBot) {
+    await setupWebRTC(call, isCaller);
+  }
+
+  if (state.activeCall && state.activeCall.status === 'active') {
+    onCallConnected();
   }
 }
 
-function setupWebRTC(call, isCaller) {
-  const pc = new RTCPeerConnection({
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-  });
+async function setupWebRTC(call, isCaller) {
+  if (state.peerConn) {
+    state.peerConn.close();
+    state.peerConn = null;
+  }
+  const pc = new RTCPeerConnection(RTC_CONFIG);
   state.peerConn = pc;
+
   if (state.localStream) {
     state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
+  } else {
+    // Allow receiving remote audio/video even if this side has no mic/cam
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    if (call.type === 'video') {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+    }
   }
+
   pc.ontrack = (ev) => {
-    const remoteVid = $('#remote-video');
-    remoteVid.srcObject = ev.streams[0];
-    remoteVid.classList.remove('hidden');
-    $('#audio-stage-visual').classList.add('hidden');
-    $('#remote-canvas').classList.add('hidden');
+    const stream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+    attachRemoteMedia($('#remote-audio'), $('#remote-video'), stream, ev.track, () => {
+      cancelAnimationFrame(state.callCanvasRaf);
+      $('#audio-stage-visual').classList.add('hidden');
+      $('#remote-canvas').classList.add('hidden');
+    });
   };
+
   pc.onicecandidate = (ev) => {
     if (ev.candidate) {
       api(`/api/calls/${call.id}/signal`, {
@@ -838,13 +965,12 @@ function setupWebRTC(call, isCaller) {
       }).catch(() => {});
     }
   };
-  if (isCaller) {
-    pc.createOffer().then(async (offer) => {
-      await pc.setLocalDescription(offer);
-      await api(`/api/calls/${call.id}/signal`, {
-        method: 'POST',
-        body: JSON.stringify({ signalType: 'offer', payload: offer })
-      });
+
+  // Listener signals readiness so Caller creates offer only after Listener's PC is ready
+  if (!isCaller) {
+    await api(`/api/calls/${call.id}/signal`, {
+      method: 'POST',
+      body: JSON.stringify({ signalType: 'ready', payload: true })
     }).catch(() => {});
   }
 }
@@ -899,7 +1025,11 @@ function onCallConnected() {
   playTone(660, 0.18);
   $('#call-partner-sub').textContent = 'Live Connected';
 
-  if (state.activeCall.type === 'video' && $('#remote-video').classList.contains('hidden')) {
+  if (
+    state.activeCall.type === 'video' &&
+    state.activeCallPartner?.isBot &&
+    $('#remote-video').classList.contains('hidden')
+  ) {
     startSimulatedVideoFeed();
   }
 
@@ -915,6 +1045,9 @@ function onCallConnected() {
 function cleanupCallRoom(endedCall, reason) {
   clearInterval(state.callTimerId);
   cancelAnimationFrame(state.callCanvasRaf);
+  $('#remote-audio').srcObject = null;
+  $('#remote-video').srcObject = null;
+  $('#local-video').srcObject = null;
   if (state.localStream) {
     state.localStream.getTracks().forEach((t) => t.stop());
     state.localStream = null;
@@ -923,10 +1056,12 @@ function cleanupCallRoom(endedCall, reason) {
     state.peerConn.close();
     state.peerConn = null;
   }
+  state.pendingIce = [];
 
   const partnerName = $('#call-partner-name').textContent;
   const wasCaller = state.user?.id === endedCall.callerId;
   state.activeCall = null;
+  state.activeCallPartner = null;
   $('#call-modal').classList.add('hidden');
 
   if (reason === 'declined') {
@@ -989,9 +1124,20 @@ function initCallControls() {
 
   $('#btn-accept-call').addEventListener('click', async () => {
     if (!state.incomingCall) return;
+    stopRingtone();
     const { call, caller } = state.incomingCall;
     $('#incoming-call-modal').classList.add('hidden');
     state.incomingCall = null;
+
+    // If Listener is currently live streaming, end/leave the live stream first so camera & mic are freed
+    if (state.activeLiveStream) {
+      const liveId = state.activeLiveStream.id;
+      const isHost = state.activeLiveStream.hostId === state.user.id;
+      await api(`/api/live/${liveId}/${isHost ? 'end' : 'leave'}`, { method: 'POST' }).catch(() => {});
+      closeLiveRoomModal();
+      loadLiveStreams();
+    }
+
     try {
       const res = await api(`/api/calls/${call.id}/accept`, { method: 'POST' });
       openCallModal(res.call, caller, false);
@@ -1002,6 +1148,7 @@ function initCallControls() {
 
   $('#btn-decline-call').addEventListener('click', async () => {
     if (!state.incomingCall) return;
+    stopRingtone();
     const { call } = state.incomingCall;
     $('#incoming-call-modal').classList.add('hidden');
     state.incomingCall = null;
@@ -1312,8 +1459,11 @@ function renderLiveStreams() {
 }
 
 async function createLiveHostPeer(streamId, viewerId) {
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const existing = state.livePeerConns.get(viewerId);
+  if (existing) existing.close();
+  const pc = new RTCPeerConnection(RTC_CONFIG);
   state.livePeerConns.set(viewerId, pc);
+  if (!state.livePendingIce.has(viewerId)) state.livePendingIce.set(viewerId, []);
   if (state.liveLocalStream) {
     state.liveLocalStream.getTracks().forEach((t) => pc.addTrack(t, state.liveLocalStream));
   }
@@ -1409,6 +1559,9 @@ async function openLiveRoomModal(stream) {
   $('#btn-live-mute').classList.remove('off');
   $('#btn-live-cam').classList.remove('off');
 
+  $('#live-remote-audio').srcObject = null;
+  $('#live-remote-video').srcObject = null;
+  $('#live-host-video').srcObject = null;
   $('#live-remote-video').classList.add('hidden');
   $('#live-host-video').classList.add('hidden');
   $('#live-canvas').classList.add('hidden');
@@ -1424,20 +1577,21 @@ async function openLiveRoomModal(stream) {
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         state.liveLocalStream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: stream.mode === 'video'
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: stream.mode === 'video' ? { facingMode: 'user' } : false
         });
         if (stream.mode === 'video') {
           const hv = $('#live-host-video');
           hv.srcObject = state.liveLocalStream;
           hv.classList.remove('hidden');
+          hv.play().catch(() => {});
           $('#live-audio-visual').classList.add('hidden');
         }
       }
     } catch {
       if (stream.mode === 'video') startSimulatedLiveCanvas(stream.host.avatar);
     }
-  } else if (stream.mode === 'video') {
+  } else if (stream.mode === 'video' && stream.host?.isBot) {
     startSimulatedLiveCanvas(stream.host.avatar);
   }
 }
@@ -1454,6 +1608,9 @@ async function joinLiveStream(streamId) {
 
 function closeLiveRoomModal() {
   cancelAnimationFrame(state.liveCanvasRaf);
+  $('#live-remote-audio').srcObject = null;
+  $('#live-remote-video').srcObject = null;
+  $('#live-host-video').srcObject = null;
   if (state.liveLocalStream) {
     state.liveLocalStream.getTracks().forEach((t) => t.stop());
     state.liveLocalStream = null;
@@ -1462,6 +1619,7 @@ function closeLiveRoomModal() {
     pc.close();
   }
   state.livePeerConns.clear();
+  state.livePendingIce.clear();
   state.activeLiveStream = null;
   $('#live-room-modal').classList.add('hidden');
 }

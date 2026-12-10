@@ -711,6 +711,12 @@ input, select, textarea {
   z-index: 1000;
 }
 
+#live-room-modal { z-index: 1100; }
+#call-modal { z-index: 2000; }
+#incoming-call-modal { z-index: 2200; }
+#call-summary-modal { z-index: 2300; }
+#recharge-modal { z-index: 2400; }
+
 .modal-card {
   background: var(--bg-elevated);
   border: 1px solid var(--border);

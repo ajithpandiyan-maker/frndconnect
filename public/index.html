@@ -541,8 +541,9 @@
       </div>
 
       <div class="call-stage" id="call-stage">
-        <!-- Animated remote listener visual / WebRTC remote video -->
-        <video id="remote-video" class="remote-video hidden" autoplay playsinline></video>
+        <!-- Dedicated remote audio element + remote video element -->
+        <audio id="remote-audio" autoplay playsinline></audio>
+        <video id="remote-video" class="remote-video hidden" autoplay muted playsinline></video>
         <canvas id="remote-canvas" class="remote-canvas hidden" width="640" height="420"></canvas>
 
         <div id="audio-stage-visual" class="audio-stage-visual">
@@ -631,7 +632,8 @@
         </div>
 
         <div class="live-stage" id="live-stage">
-          <video id="live-remote-video" class="remote-video hidden" autoplay playsinline></video>
+          <audio id="live-remote-audio" autoplay playsinline></audio>
+          <video id="live-remote-video" class="remote-video hidden" autoplay muted playsinline></video>
           <video id="live-host-video" class="remote-video hidden" autoplay muted playsinline></video>
           <canvas id="live-canvas" class="remote-canvas hidden" width="640" height="420"></canvas>
 
