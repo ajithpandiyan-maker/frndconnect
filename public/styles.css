@@ -799,7 +799,7 @@ html[data-theme="light"] .watermark-pattern {
 .modal-header h3 { margin: 0; }
 
 .call-room-card {
-  width: min(640px, 100%);
+  width: min(660px, 100%);
   background: #100e1b;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 26px;
@@ -808,6 +808,40 @@ html[data-theme="light"] .watermark-pattern {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  color: #fff;
+  transition: all 0.2s ease;
+}
+
+.call-room-card.call-fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  border-radius: 0;
+  border: none;
+  padding: 18px 20px;
+}
+
+.call-room-card.call-fullscreen .call-stage {
+  flex: 1;
+  height: auto;
+}
+
+.call-room-card.call-fullscreen .audio-stage-visual img {
+  width: 210px;
+  height: 210px;
+}
+
+.call-room-card.call-fullscreen .pulse-ring {
+  width: 230px;
+  height: 230px;
+}
+
+.btn-fs-icon {
+  width: 32px;
+  height: 32px;
+  font-size: 0.95rem;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
   color: #fff;
 }
 
@@ -839,24 +873,44 @@ html[data-theme="light"] .watermark-pattern {
 .audio-stage-visual {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
 }
 
 .audio-stage-visual img {
-  width: 126px;
-  height: 126px;
+  width: 152px;
+  height: 152px;
   border-radius: 50%;
   object-fit: cover;
   border: 3px solid var(--accent-2);
+  box-shadow: 0 12px 35px rgba(236, 72, 153, 0.35);
   position: relative;
   z-index: 2;
 }
 
+.audio-profile-caption {
+  position: relative;
+  z-index: 3;
+}
+
+.audio-role-tag {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.45);
+  border: 1px solid rgba(236, 72, 153, 0.5);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #fff;
+}
+
 .pulse-ring {
   position: absolute;
-  width: 140px;
-  height: 140px;
+  width: 168px;
+  height: 168px;
+  top: -8px;
   border-radius: 50%;
   border: 2px solid rgba(236, 72, 153, 0.55);
   animation: pulseRing 2.2s infinite ease-out;
@@ -926,17 +980,26 @@ html[data-theme="light"] .watermark-pattern {
 }
 .gift-btn:hover { border-color: var(--gold); }
 
-.call-controls { display: flex; justify-content: center; gap: 14px; }
+.call-controls { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .call-ctrl-btn {
-  height: 48px;
+  height: 46px;
   min-width: 48px;
-  padding: 0 16px;
+  padding: 0 15px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.09);
   color: #fff;
-  font-size: 1.1rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
+}
+.call-ctrl-btn.active-speaker {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(34, 197, 94, 0.55);
 }
 .call-ctrl-btn.off { background: rgba(239, 68, 68, 0.3); border-color: #ef4444; }
 .call-end-btn { background: #dc2626; border: none; font-weight: 700; font-size: 0.92rem; }
@@ -1058,6 +1121,14 @@ html[data-theme="light"] .watermark-pattern {
   grid-template-columns: 1.35fr 0.95fr;
   gap: 16px;
   color: #fff;
+}
+
+.live-room-shell.call-fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  border-radius: 0;
+  border: none;
 }
 
 .live-room-main {

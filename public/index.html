@@ -557,6 +557,7 @@
         <div class="call-coin-meter" id="call-coin-meter">
           <span id="call-coins-left">🪙 500</span>
           <span class="muted small" id="call-rate-badge">30/min</span>
+          <button id="btn-call-fullscreen" type="button" class="icon-btn btn-fs-icon" title="Full Screen" aria-label="Toggle Full Screen">⛶</button>
         </div>
       </div>
 
@@ -569,7 +570,10 @@
         <div id="audio-stage-visual" class="audio-stage-visual">
           <div class="pulse-ring"></div>
           <div class="pulse-ring delay"></div>
-          <img id="call-partner-avatar" src="" alt="Partner" />
+          <img id="call-partner-avatar" src="/avatars/divya.jpg" alt="Partner" />
+          <div id="call-audio-profile-caption" class="audio-profile-caption">
+            <span id="call-audio-role-tag" class="audio-role-tag">Listener</span>
+          </div>
         </div>
 
         <div class="call-partner-overlay">
@@ -591,9 +595,10 @@
       </div>
 
       <div class="call-controls">
-        <button id="btn-call-mute" class="call-ctrl-btn" title="Mute / Unmute">🎤</button>
-        <button id="btn-call-cam" class="call-ctrl-btn" title="Camera On / Off">📷</button>
-        <button id="btn-call-end" class="call-ctrl-btn call-end-btn" title="End Call">✕ End Call</button>
+        <button id="btn-call-mute" type="button" class="call-ctrl-btn" title="Mute / Unmute">🎤 <span>Mute</span></button>
+        <button id="btn-call-speaker" type="button" class="call-ctrl-btn active-speaker" title="Speaker On / Quiet">🔊 <span>Speaker</span></button>
+        <button id="btn-call-cam" type="button" class="call-ctrl-btn" title="Camera On / Off">📷 <span>Cam</span></button>
+        <button id="btn-call-end" type="button" class="call-ctrl-btn call-end-btn" title="End Call">✕ <span>End</span></button>
       </div>
     </div>
   </div>
@@ -647,6 +652,7 @@
           </div>
           <div class="call-status-group">
             <span class="call-coin-meter" id="live-room-coins">🪙 500</span>
+            <button id="btn-live-fullscreen" type="button" class="icon-btn btn-fs-icon" title="Full Screen" aria-label="Toggle Full Screen">⛶</button>
             <button id="btn-leave-end-live" class="btn btn-danger btn-sm">Leave</button>
           </div>
         </div>

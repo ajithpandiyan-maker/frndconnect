@@ -9,8 +9,23 @@ const RTC_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' }
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:openrelay.metered.ca:80' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    },
+    {
+      urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    }
   ],
   iceCandidatePoolSize: 4
 };
@@ -26,15 +41,20 @@ const state = {
   eventSource: null,
   activeCall: null,
   activeCallPartner: null,
+  gotPeerReady: false,
   incomingCall: null,
   ringtoneTimer: null,
   callTimerId: null,
   callCanvasRaf: null,
   localStream: null,
+  remoteAudioStream: null,
+  remoteVideoStream: null,
   peerConn: null,
   pendingIce: [],
   micMuted: false,
+  speakerOn: true,
   camOff: false,
+  callFullscreen: false,
   lastEndedCall: null,
   liveStreams: [],
   activeLiveStream: null,
@@ -44,6 +64,7 @@ const state = {
   livePendingIce: new Map(),
   liveMicMuted: false,
   liveCamOff: false,
+  liveFullscreen: false,
   editingLangs: new Set(),
   editingTopics: new Set()
 };
@@ -353,6 +374,7 @@ function connectRealtime() {
 
     try {
       if (signalType === 'ready') {
+        state.gotPeerReady = true;
         // Listener is ready: Caller creates and sends SDP offer now
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -836,27 +858,75 @@ async function flushPendingIce(pc, queue) {
   }
 }
 
-function attachRemoteMedia(audioEl, videoEl, stream, track, onVideoVisible) {
-  if (audioEl && stream) {
-    if (audioEl.srcObject !== stream) {
-      audioEl.srcObject = stream;
+function unlockMediaElements() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      const ctx = new Ctx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     }
+  } catch {}
+  ['#remote-audio', '#remote-video', '#live-remote-audio', '#live-remote-video'].forEach((sel) => {
+    const el = $(sel);
+    if (!el) return;
+    try {
+      el.load();
+    } catch {}
+  });
+}
+
+function attachRemoteMedia(audioEl, videoEl, _stream, track, onVideoVisible) {
+  if (!track) return;
+  if (track.kind === 'audio' && audioEl) {
+    const audioStream = new MediaStream([track]);
+    audioEl.srcObject = audioStream;
     audioEl.muted = false;
+    audioEl.volume = state.speakerOn ? 1.0 : 0.22;
     audioEl.play().catch(() => {});
   }
-  const hasVideo = (track && track.kind === 'video') || (stream && stream.getVideoTracks().length > 0);
-  if (hasVideo && videoEl && stream) {
-    if (videoEl.srcObject !== stream) {
-      videoEl.srcObject = stream;
-    }
-    videoEl.muted = true; // audio plays via dedicated <audio> element
+  if (track.kind === 'video' && videoEl) {
+    const videoStream = new MediaStream([track]);
+    videoEl.srcObject = videoStream;
+    videoEl.muted = true; // audio plays cleanly via dedicated <audio> element
     videoEl.classList.remove('hidden');
     videoEl.play().catch(() => {});
     if (typeof onVideoVisible === 'function') onVideoVisible();
   }
 }
 
+function speakBotGreeting(partner) {
+  try {
+    if (!window.speechSynthesis || !partner?.isBot) return;
+    window.speechSynthesis.cancel();
+    const myName = state.user?.name || 'friend';
+    const text = `Hey ${myName}! I am ${partner.name}. Glad you called on FrndConnect! How is your day going?`;
+    const utter = new SpeechSynthesisUtterance(text);
+    const voices = window.speechSynthesis.getVoices();
+    const femaleVoice = voices.find((v) => /female|zira|heera|samantha|google.*english|india/i.test(v.name));
+    if (femaleVoice) utter.voice = femaleVoice;
+    utter.rate = 0.98;
+    utter.pitch = 1.08;
+    utter.volume = state.speakerOn ? 1.0 : 0.25;
+    window.speechSynthesis.speak(utter);
+  } catch {}
+}
+
+function toggleFullscreenMode(cardEl, btnEl, isFullFlagKey) {
+  const next = !state[isFullFlagKey];
+  state[isFullFlagKey] = next;
+  cardEl.classList.toggle('call-fullscreen', next);
+  if (btnEl) btnEl.textContent = next ? '🗗' : '⛶';
+  try {
+    if (next && cardEl.requestFullscreen && !document.fullscreenElement) {
+      cardEl.requestFullscreen().catch(() => {});
+    } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  } catch {}
+}
+
 async function startCall(listener, type) {
+  unlockMediaElements();
   try {
     const res = await api('/api/calls/start', {
       method: 'POST',
@@ -877,13 +947,25 @@ async function startCall(listener, type) {
 async function openCallModal(call, partner, isCaller) {
   state.activeCall = call;
   state.activeCallPartner = partner;
+  state.gotPeerReady = false;
   state.pendingIce = [];
   state.micMuted = false;
+  state.speakerOn = true;
   state.camOff = false;
+  state.callFullscreen = false;
+
+  const card = $('#call-modal .call-room-card');
+  card.classList.remove('call-fullscreen');
+  $('#btn-call-fullscreen').textContent = '⛶';
 
   $('#call-type-pill').textContent = call.type === 'video' ? '📹 Video Call' : '📞 Audio Call';
   $('#call-timer').textContent = call.status === 'active' ? '00:00' : 'Ringing...';
-  $('#call-partner-avatar').src = partner.avatar || '/api/avatar/partner/0';
+  const fallbackAvatar = partner.role === 'listener' ? '/avatars/divya.jpg' : '/avatars/karthik.jpg';
+  const avatarEl = $('#call-partner-avatar');
+  avatarEl.onerror = () => { avatarEl.src = fallbackAvatar; };
+  avatarEl.src = partner.avatar || fallbackAvatar;
+  $('#call-audio-role-tag').textContent = isCaller ? '🎧 Listener' : '👤 Caller';
+
   $('#call-partner-name').textContent = partner.name;
   $('#call-partner-sub').textContent = call.status === 'active' ? 'Connected' : 'Calling...';
   $('#call-coins-left').textContent = isCaller ? `🪙 ${state.user.coins}` : `💎 ${state.user.earnedCoins}`;
@@ -891,7 +973,11 @@ async function openCallModal(call, partner, isCaller) {
   $('#call-gift-bar').classList.toggle('hidden', !isCaller);
   $('#btn-call-cam').classList.toggle('hidden', call.type !== 'video');
   $('#btn-call-mute').classList.remove('off');
+  $('#btn-call-mute').innerHTML = '🎤 <span>Mute</span>';
+  $('#btn-call-speaker').classList.add('active-speaker');
+  $('#btn-call-speaker').innerHTML = '🔊 <span>Speaker</span>';
   $('#btn-call-cam').classList.remove('off');
+  $('#btn-call-cam').innerHTML = '📷 <span>Cam</span>';
 
   $('#remote-audio').srcObject = null;
   $('#remote-video').srcObject = null;
@@ -957,6 +1043,16 @@ async function setupWebRTC(call, isCaller) {
     });
   };
 
+  pc.oniceconnectionstatechange = () => {
+    const st = pc.iceConnectionState;
+    if (st === 'connected' || st === 'completed') {
+      $('#call-partner-sub').textContent = 'Live Connected · HD';
+    } else if (st === 'disconnected' || st === 'failed') {
+      $('#call-partner-sub').textContent = 'Reconnecting...';
+      try { pc.restartIce(); } catch {}
+    }
+  };
+
   pc.onicecandidate = (ev) => {
     if (ev.candidate) {
       api(`/api/calls/${call.id}/signal`, {
@@ -971,6 +1067,13 @@ async function setupWebRTC(call, isCaller) {
     await api(`/api/calls/${call.id}/signal`, {
       method: 'POST',
       body: JSON.stringify({ signalType: 'ready', payload: true })
+    }).catch(() => {});
+  } else if (state.gotPeerReady) {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await api(`/api/calls/${call.id}/signal`, {
+      method: 'POST',
+      body: JSON.stringify({ signalType: 'offer', payload: offer })
     }).catch(() => {});
   }
 }
@@ -1023,14 +1126,13 @@ function startSimulatedVideoFeed() {
 function onCallConnected() {
   if (!state.activeCall) return;
   playTone(660, 0.18);
-  $('#call-partner-sub').textContent = 'Live Connected';
+  $('#call-partner-sub').textContent = state.activeCallPartner?.isBot ? 'Live Connected (Demo)' : 'Live Connected';
 
-  if (
-    state.activeCall.type === 'video' &&
-    state.activeCallPartner?.isBot &&
-    $('#remote-video').classList.contains('hidden')
-  ) {
-    startSimulatedVideoFeed();
+  if (state.activeCallPartner?.isBot) {
+    speakBotGreeting(state.activeCallPartner);
+    if (state.activeCall.type === 'video' && $('#remote-video').classList.contains('hidden')) {
+      startSimulatedVideoFeed();
+    }
   }
 
   clearInterval(state.callTimerId);
@@ -1045,6 +1147,13 @@ function onCallConnected() {
 function cleanupCallRoom(endedCall, reason) {
   clearInterval(state.callTimerId);
   cancelAnimationFrame(state.callCanvasRaf);
+  try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch {}
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
+  $('#call-modal .call-room-card').classList.remove('call-fullscreen');
+  state.callFullscreen = false;
+
   $('#remote-audio').srcObject = null;
   $('#remote-video').srcObject = null;
   $('#local-video').srcObject = null;
@@ -1082,18 +1191,32 @@ function cleanupCallRoom(endedCall, reason) {
 }
 
 function initCallControls() {
+  $('#btn-call-fullscreen').addEventListener('click', () => {
+    toggleFullscreenMode($('#call-modal .call-room-card'), $('#btn-call-fullscreen'), 'callFullscreen');
+  });
+
   $('#btn-call-mute').addEventListener('click', () => {
     state.micMuted = !state.micMuted;
     $('#btn-call-mute').classList.toggle('off', state.micMuted);
-    $('#btn-call-mute').textContent = state.micMuted ? '🔇' : '🎤';
+    $('#btn-call-mute').innerHTML = state.micMuted ? '🔇 <span>Unmute</span>' : '🎤 <span>Mute</span>';
     if (state.localStream) {
       state.localStream.getAudioTracks().forEach((t) => { t.enabled = !state.micMuted; });
     }
   });
 
+  $('#btn-call-speaker').addEventListener('click', () => {
+    state.speakerOn = !state.speakerOn;
+    $('#btn-call-speaker').classList.toggle('active-speaker', state.speakerOn);
+    $('#btn-call-speaker').classList.toggle('off', !state.speakerOn);
+    $('#btn-call-speaker').innerHTML = state.speakerOn ? '🔊 <span>Speaker</span>' : '🔈 <span>Quiet</span>';
+    $('#remote-audio').volume = state.speakerOn ? 1.0 : 0.22;
+    $('#live-remote-audio').volume = state.speakerOn ? 1.0 : 0.22;
+  });
+
   $('#btn-call-cam').addEventListener('click', () => {
     state.camOff = !state.camOff;
     $('#btn-call-cam').classList.toggle('off', state.camOff);
+    $('#btn-call-cam').innerHTML = state.camOff ? '🚫 <span>Cam Off</span>' : '📷 <span>Cam</span>';
     if (state.localStream) {
       state.localStream.getVideoTracks().forEach((t) => { t.enabled = !state.camOff; });
     }
@@ -1124,6 +1247,7 @@ function initCallControls() {
 
   $('#btn-accept-call').addEventListener('click', async () => {
     if (!state.incomingCall) return;
+    unlockMediaElements();
     stopRingtone();
     const { call, caller } = state.incomingCall;
     $('#incoming-call-modal').classList.add('hidden');
@@ -1597,6 +1721,7 @@ async function openLiveRoomModal(stream) {
 }
 
 async function joinLiveStream(streamId) {
+  unlockMediaElements();
   try {
     const { stream } = await api(`/api/live/${streamId}/join`, { method: 'POST' });
     await openLiveRoomModal(stream);
@@ -1608,6 +1733,12 @@ async function joinLiveStream(streamId) {
 
 function closeLiveRoomModal() {
   cancelAnimationFrame(state.liveCanvasRaf);
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
+  $('#live-room-modal .live-room-shell').classList.remove('call-fullscreen');
+  state.liveFullscreen = false;
+  $('#btn-live-fullscreen').textContent = '⛶';
   $('#live-remote-audio').srcObject = null;
   $('#live-remote-video').srcObject = null;
   $('#live-host-video').srcObject = null;
@@ -1626,9 +1757,13 @@ function closeLiveRoomModal() {
 
 function initLiveRooms() {
   $('#live-go-btn').addEventListener('click', () => switchView('studio'));
+  $('#btn-live-fullscreen').addEventListener('click', () => {
+    toggleFullscreenMode($('#live-room-modal .live-room-shell'), $('#btn-live-fullscreen'), 'liveFullscreen');
+  });
 
   $('#go-live-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    unlockMediaElements();
     try {
       const { stream } = await api('/api/live/start', {
         method: 'POST',
