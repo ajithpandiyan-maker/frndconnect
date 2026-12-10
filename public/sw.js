@@ -1,4 +1,4 @@
-const CACHE_NAME = 'frndconnect-shell-v2';
+const CACHE_NAME = 'frndconnect-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

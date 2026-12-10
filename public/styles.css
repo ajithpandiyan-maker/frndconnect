@@ -145,10 +145,80 @@ input, select, textarea {
 }
 
 .glass-card {
-  background: var(--bg-elevated);
+  background: rgba(20, 18, 33, 0.84);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+html[data-theme="light"] .glass-card {
+  background: rgba(255, 255, 255, 0.86);
+}
+
+/* Trending Heart Watermark Layer across all pages */
+.watermark-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.watermark-pattern {
+  position: absolute;
+  inset: -40px;
+  opacity: 0.065;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cpath d='M80 96 C80 96 58 80 58 64 C58 55 65 49 73 49 C77 49 80 52 80 55 C80 52 83 49 87 49 C95 49 102 55 102 64 C102 80 80 96 80 96 Z' fill='none' stroke='%23ec4899' stroke-width='2.2'/%3E%3Ccircle cx='30' cy='34' r='2.5' fill='%23a78bfa'/%3E%3Cpath d='M128 32 L130 37 L135 39 L130 41 L128 46 L126 41 L121 39 L126 37 Z' fill='%23ec4899'/%3E%3Ctext x='80' y='132' text-anchor='middle' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' letter-spacing='1.5' fill='%23c4b5fd'%3EFRNDCONNECT%3C/text%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  transform: rotate(-12deg);
+}
+
+html[data-theme="light"] .watermark-pattern {
+  opacity: 0.085;
+}
+
+.wm-heart {
+  position: absolute;
+  filter: blur(1px);
+  animation: wmFloat 14s ease-in-out infinite;
+}
+
+.wm-h1 {
+  width: 320px;
+  height: 320px;
+  top: -60px;
+  right: -40px;
+  opacity: 0.08;
+}
+
+.wm-h2 {
+  width: 240px;
+  height: 240px;
+  bottom: 40px;
+  left: 24%;
+  opacity: 0.09;
+  animation-delay: -5s;
+}
+
+.wm-h3 {
+  width: 190px;
+  height: 190px;
+  top: 42%;
+  right: 12%;
+  opacity: 0.06;
+  animation-delay: -9s;
+}
+
+@keyframes wmFloat {
+  0%, 100% { transform: translateY(0) scale(1) rotate(-4deg); }
+  50% { transform: translateY(-18px) scale(1.05) rotate(4deg); }
+}
+
+.auth-view,
+.app-shell {
+  position: relative;
+  z-index: 1;
 }
 
 /* Toasts */
