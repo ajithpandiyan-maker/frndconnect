@@ -1,0 +1,1593 @@
+const ALL_LANGUAGES = ['Tamil', 'English', 'Hindi', 'Malayalam', 'Telugu', 'Kannada'];
+const ALL_TOPICS = [
+  'Friendship', 'Stress Relief', 'Career Stress', 'Late Night Talk',
+  'Music & Movies', 'Heartbreak Support', 'Casual Chat', 'Life Advice',
+  'Travel Stories', 'Gaming & Anime', 'Books & Poetry', 'Confidence Boost'
+];
+
+const state = {
+  user: null,
+  listeners: [],
+  chats: [],
+  activeChatPartnerId: null,
+  activeView: 'listeners',
+  favoritesOnly: false,
+  wallet: { coins: 0, earnedCoins: 0, packs: [], transactions: [] },
+  eventSource: null,
+  activeCall: null,
+  incomingCall: null,
+  callTimerId: null,
+  callCanvasRaf: null,
+  localStream: null,
+  peerConn: null,
+  micMuted: false,
+  camOff: false,
+  lastEndedCall: null,
+  liveStreams: [],
+  activeLiveStream: null,
+  liveLocalStream: null,
+  liveCanvasRaf: null,
+  livePeerConns: new Map(),
+  liveMicMuted: false,
+  liveCamOff: false,
+  editingLangs: new Set(),
+  editingTopics: new Set()
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function esc(str) {
+  const div = document.createElement('div');
+  div.textContent = str == null ? '' : String(str);
+  return div.innerHTML;
+}
+
+function showToast(msg, type = 'info') {
+  const container = $('#toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    setTimeout(() => el.remove(), 220);
+  }, 3400);
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    credentials: 'same-origin',
+    ...options
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function formatDuration(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function formatTime(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/* ---------------- THEME ---------------- */
+function initTheme() {
+  const saved = localStorage.getItem('frnd_theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', saved);
+  $('#theme-toggle').addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('frnd_theme', next);
+  });
+}
+
+/* ---------------- AUTH ---------------- */
+function initAuth() {
+  $$('.auth-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $$('.auth-tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const tab = btn.dataset.authTab;
+      $('#login-form').classList.toggle('hidden', tab !== 'login');
+      $('#register-form').classList.toggle('hidden', tab !== 'register');
+    });
+  });
+
+  $('#reg-role').addEventListener('change', (e) => {
+    $('#reg-listener-rates').classList.toggle('hidden', e.target.value !== 'listener');
+  });
+
+  $('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { user } = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: $('#login-email').value,
+          password: $('#login-password').value
+        })
+      });
+      await enterApp(user);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const role = $('#reg-role').value;
+      const { user } = await api('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          role,
+          name: $('#reg-name').value,
+          age: Number($('#reg-age').value),
+          city: $('#reg-city').value,
+          audioRate: Number($('#reg-audio-rate').value || 15),
+          videoRate: Number($('#reg-video-rate').value || 30),
+          email: $('#reg-email').value,
+          password: $('#reg-password').value
+        })
+      });
+      showToast(
+        role === 'user'
+          ? `Welcome ${user.name}! You got 100 free starter coins 🪙`
+          : `Welcome ${user.name}! Your Listener Studio is live 🎧`,
+        'success'
+      );
+      await enterApp(user);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#demo-user-btn').addEventListener('click', async () => {
+    try {
+      const { user } = await api('/api/auth/demo', {
+        method: 'POST',
+        body: JSON.stringify({ role: 'user' })
+      });
+      showToast(`Signed in as Male User ${user.name} (500 🪙)`, 'success');
+      await enterApp(user);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#demo-listener-btn').addEventListener('click', async () => {
+    try {
+      const { user } = await api('/api/auth/demo', {
+        method: 'POST',
+        body: JSON.stringify({ role: 'listener' })
+      });
+      showToast(`Signed in as Female Listener ${user.name}`, 'success');
+      await enterApp(user);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#logout-btn').addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    if (state.eventSource) {
+      state.eventSource.close();
+      state.eventSource = null;
+    }
+    state.user = null;
+    state.activeChatPartnerId = null;
+    $('#app-shell').classList.add('hidden');
+    $('#auth-view').classList.remove('hidden');
+  });
+}
+
+async function enterApp(user) {
+  state.user = user;
+  $('#auth-view').classList.add('hidden');
+  $('#app-shell').classList.remove('hidden');
+
+  // Show role-appropriate nav items
+  $$('.nav-item').forEach((btn) => {
+    const roles = (btn.dataset.roles || '').split(',');
+    btn.classList.toggle('hidden', !roles.includes(user.role));
+  });
+
+  syncUserUI();
+  connectRealtime();
+
+  await Promise.all([
+    loadWallet(),
+    loadChats(),
+    loadCallHistory(),
+    loadLiveStreams(),
+    user.role === 'user' ? loadListeners() : Promise.resolve()
+  ]);
+
+  populateProfileEditor();
+  if (user.role === 'listener') populateStudio();
+  switchView(user.role === 'listener' ? 'studio' : 'listeners');
+}
+
+function syncUserUI() {
+  const u = state.user;
+  if (!u) return;
+  $('#sidebar-name').textContent = u.name;
+  $('#sidebar-role-badge').textContent = `${u.role === 'listener' ? 'Female Listener' : 'Male User'} · ${u.city || 'India'}`;
+  $('#sidebar-avatar').src = u.avatar || '/api/avatar/user/0';
+
+  if (u.role === 'listener') {
+    $('#sidebar-wallet-label').textContent = 'Earned Coins';
+    $('#sidebar-wallet-value').textContent = `💎 ${u.earnedCoins || 0}`;
+    $('#quick-recharge-btn').classList.add('hidden');
+    $('#nav-wallet-label').textContent = 'Earnings';
+    $('#mobile-coin-count').textContent = u.earnedCoins || 0;
+  } else {
+    $('#sidebar-wallet-label').textContent = 'Coin Balance';
+    $('#sidebar-wallet-value').textContent = `🪙 ${u.coins || 0}`;
+    $('#quick-recharge-btn').classList.remove('hidden');
+    $('#nav-wallet-label').textContent = 'Coin Wallet';
+    $('#mobile-coin-count').textContent = u.coins || 0;
+  }
+}
+
+/* ---------------- REALTIME SSE ---------------- */
+function connectRealtime() {
+  if (state.eventSource) state.eventSource.close();
+  const es = new EventSource('/api/events');
+  state.eventSource = es;
+
+  es.addEventListener('chat_message', async (ev) => {
+    const { partnerId, message } = JSON.parse(ev.data);
+    if (state.activeView === 'chats' && state.activeChatPartnerId === partnerId) {
+      appendMessageBubble(message);
+      await api(`/api/chats/${partnerId}/messages`).catch(() => {});
+    } else if (message.senderId !== state.user.id) {
+      showToast(`New message: ${message.text}`, 'info');
+    }
+    await loadChats();
+  });
+
+  es.addEventListener('typing', (ev) => {
+    const { partnerId, typing } = JSON.parse(ev.data);
+    if (state.activeChatPartnerId === partnerId) {
+      const chat = state.chats.find((c) => c.partner.id === partnerId);
+      $('#typing-name').textContent = chat ? chat.partner.name : 'Listener';
+      $('#typing-indicator').classList.toggle('hidden', !typing);
+    }
+  });
+
+  es.addEventListener('incoming_call', (ev) => {
+    const { call, caller } = JSON.parse(ev.data);
+    state.incomingCall = { call, caller };
+    $('#incoming-call-type').textContent = call.type === 'video' ? '📹 Incoming Video Call' : '📞 Incoming Audio Call';
+    $('#incoming-caller-avatar').src = caller.avatar || '/api/avatar/caller/0';
+    $('#incoming-caller-name').textContent = `${caller.name}, ${caller.age}`;
+    $('#incoming-caller-meta').textContent = `Earning rate: ${call.ratePerMin} coins/min`;
+    $('#incoming-call-modal').classList.remove('hidden');
+    playTone(520, 0.25);
+  });
+
+  es.addEventListener('call_accepted', (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.coins !== undefined) {
+      state.user.coins = data.coins;
+      syncUserUI();
+    }
+    if (data.earnedCoins !== undefined) {
+      state.user.earnedCoins = data.earnedCoins;
+      syncUserUI();
+    }
+    if (state.activeCall && state.activeCall.id === data.call.id) {
+      state.activeCall = data.call;
+      onCallConnected();
+    }
+  });
+
+  es.addEventListener('wallet_update', (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.coins !== undefined) state.user.coins = data.coins;
+    if (data.earnedCoins !== undefined) state.user.earnedCoins = data.earnedCoins;
+    syncUserUI();
+    if (state.activeCall && state.activeCall.id === data.callId) {
+      $('#call-coins-left').textContent = state.user.role === 'user'
+        ? `🪙 ${state.user.coins}`
+        : `💎 ${state.user.earnedCoins}`;
+    }
+    loadWallet();
+  });
+
+  es.addEventListener('call_gift', (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.coins !== undefined) state.user.coins = data.coins;
+    if (data.earnedCoins !== undefined) state.user.earnedCoins = data.earnedCoins;
+    syncUserUI();
+    if (state.activeCall && state.activeCall.id === data.callId) {
+      $('#call-coins-left').textContent = state.user.role === 'user'
+        ? `🪙 ${state.user.coins}`
+        : `💎 ${state.user.earnedCoins}`;
+      const banner = $('#gift-float-banner');
+      banner.textContent = `${data.fromName} sent ${data.gift.emoji} ${data.gift.name}!`;
+      banner.classList.remove('hidden');
+      setTimeout(() => banner.classList.add('hidden'), 2600);
+    }
+  });
+
+  es.addEventListener('webrtc_signal', async (ev) => {
+    const { callId, signalType, payload } = JSON.parse(ev.data);
+    if (!state.activeCall || state.activeCall.id !== callId || !state.peerConn) return;
+    try {
+      if (signalType === 'offer') {
+        await state.peerConn.setRemoteDescription(new RTCSessionDescription(payload));
+        const answer = await state.peerConn.createAnswer();
+        await state.peerConn.setLocalDescription(answer);
+        await api(`/api/calls/${callId}/signal`, {
+          method: 'POST',
+          body: JSON.stringify({ signalType: 'answer', payload: answer })
+        });
+      } else if (signalType === 'answer') {
+        await state.peerConn.setRemoteDescription(new RTCSessionDescription(payload));
+      } else if (signalType === 'ice' && payload) {
+        await state.peerConn.addIceCandidate(new RTCIceCandidate(payload));
+      }
+    } catch {
+      // Ignore transient signaling errors
+    }
+  });
+
+  es.addEventListener('call_ended', (ev) => {
+    const { call, reason } = JSON.parse(ev.data);
+    if (state.incomingCall && state.incomingCall.call.id === call.id) {
+      $('#incoming-call-modal').classList.add('hidden');
+      state.incomingCall = null;
+    }
+    if (state.activeCall && state.activeCall.id === call.id) {
+      cleanupCallRoom(call, reason);
+    }
+    loadWallet();
+    loadCallHistory();
+  });
+
+  es.addEventListener('live_started', async (ev) => {
+    const { stream } = JSON.parse(ev.data);
+    if (stream.hostId !== state.user.id) {
+      showToast(`🔴 ${stream.host.name} just went LIVE: ${stream.title}`, 'info');
+    }
+    await loadLiveStreams();
+  });
+
+  es.addEventListener('live_ended', async (ev) => {
+    const { streamId } = JSON.parse(ev.data);
+    if (state.activeLiveStream && state.activeLiveStream.id === streamId) {
+      showToast('The live stream has ended', 'info');
+      closeLiveRoomModal();
+    }
+    await loadLiveStreams();
+  });
+
+  es.addEventListener('live_viewer_count', (ev) => {
+    const { streamId, viewerCount } = JSON.parse(ev.data);
+    if (state.activeLiveStream && state.activeLiveStream.id === streamId) {
+      $('#live-viewer-pill').textContent = `👁 ${viewerCount} watching`;
+    }
+    loadLiveStreams();
+  });
+
+  es.addEventListener('live_comment', (ev) => {
+    const { streamId, comment } = JSON.parse(ev.data);
+    if (state.activeLiveStream && state.activeLiveStream.id === streamId) {
+      appendLiveComment(comment);
+    }
+  });
+
+  es.addEventListener('live_gift', (ev) => {
+    const { streamId, fromName, gift, totalGifts, comment } = JSON.parse(ev.data);
+    if (state.activeLiveStream && state.activeLiveStream.id === streamId) {
+      $('#live-gifts-total').textContent = `🎁 ${totalGifts} 🪙`;
+      if (comment) appendLiveComment(comment);
+      const banner = $('#live-gift-banner');
+      banner.textContent = `${fromName} sent ${gift.emoji} ${gift.name}!`;
+      banner.classList.remove('hidden');
+      setTimeout(() => banner.classList.add('hidden'), 2600);
+    }
+  });
+
+  es.addEventListener('live_viewer_joined', async (ev) => {
+    const { streamId, viewerId } = JSON.parse(ev.data);
+    if (!state.activeLiveStream || state.activeLiveStream.id !== streamId) return;
+    if (state.activeLiveStream.hostId !== state.user.id || !state.liveLocalStream) return;
+    await createLiveHostPeer(streamId, viewerId);
+  });
+
+  es.addEventListener('live_webrtc_signal', async (ev) => {
+    const { streamId, fromId, signalType, payload } = JSON.parse(ev.data);
+    if (!state.activeLiveStream || state.activeLiveStream.id !== streamId) return;
+    const isHost = state.activeLiveStream.hostId === state.user.id;
+    try {
+      if (!isHost && signalType === 'offer') {
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        state.livePeerConns.set(fromId, pc);
+        pc.ontrack = (e) => {
+          const rv = $('#live-remote-video');
+          rv.srcObject = e.streams[0];
+          rv.classList.remove('hidden');
+          $('#live-audio-visual').classList.add('hidden');
+          $('#live-canvas').classList.add('hidden');
+        };
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            api(`/api/live/${streamId}/signal`, {
+              method: 'POST',
+              body: JSON.stringify({ targetUserId: fromId, signalType: 'ice', payload: e.candidate })
+            }).catch(() => {});
+          }
+        };
+        await pc.setRemoteDescription(new RTCSessionDescription(payload));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await api(`/api/live/${streamId}/signal`, {
+          method: 'POST',
+          body: JSON.stringify({ targetUserId: fromId, signalType: 'answer', payload: answer })
+        });
+      } else if (signalType === 'answer') {
+        const pc = state.livePeerConns.get(fromId);
+        if (pc) await pc.setRemoteDescription(new RTCSessionDescription(payload));
+      } else if (signalType === 'ice' && payload) {
+        const pc = state.livePeerConns.get(fromId);
+        if (pc) await pc.addIceCandidate(new RTCIceCandidate(payload));
+      }
+    } catch {}
+  });
+}
+
+/* ---------------- NAVIGATION ---------------- */
+function initNav() {
+  $$('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+  $('#sidebar-profile-pill').addEventListener('click', () => switchView('profile'));
+  $('#mobile-wallet-btn').addEventListener('click', () => switchView('wallet'));
+}
+
+function switchView(viewName) {
+  state.activeView = viewName;
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === viewName));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+  if (viewName === 'listeners') loadListeners();
+  if (viewName === 'studio') populateStudio();
+  if (viewName === 'live') loadLiveStreams();
+  if (viewName === 'chats') loadChats();
+  if (viewName === 'wallet') loadWallet();
+  if (viewName === 'history') loadCallHistory();
+  if (viewName === 'profile') populateProfileEditor();
+}
+
+/* ---------------- LISTENERS DIRECTORY ---------------- */
+async function loadListeners() {
+  const params = new URLSearchParams();
+  if ($('#filter-search').value.trim()) params.set('search', $('#filter-search').value.trim());
+  if ($('#filter-language').value) params.set('language', $('#filter-language').value);
+  if ($('#filter-topic').value) params.set('topic', $('#filter-topic').value);
+  if ($('#filter-status').value) params.set('status', $('#filter-status').value);
+  if (state.favoritesOnly) params.set('favorites', '1');
+
+  const { listeners } = await api(`/api/listeners?${params.toString()}`);
+  state.listeners = listeners;
+  renderListeners();
+}
+
+function renderListeners() {
+  const grid = $('#listeners-grid');
+  const empty = $('#empty-listeners');
+  grid.innerHTML = '';
+
+  if (!state.listeners.length) {
+    grid.classList.add('hidden');
+    empty.classList.remove('hidden');
+    return;
+  }
+
+  grid.classList.remove('hidden');
+  empty.classList.add('hidden');
+
+  state.listeners.forEach((l) => {
+    const card = document.createElement('article');
+    card.className = 'listener-card';
+    const isOnline = l.status === 'online';
+    const canAudio = isOnline && l.audioEnabled !== false;
+    const canVideo = isOnline && l.videoEnabled !== false;
+
+    card.innerHTML = `
+      <div class="listener-top">
+        <div class="avatar-wrap">
+          <img src="${esc(l.avatar)}" alt="${esc(l.name)}" />
+          <span class="status-dot ${esc(l.status)}"></span>
+        </div>
+        <div class="listener-title-area">
+          <div class="listener-name-row">
+            <span>${esc(l.name)}, ${esc(l.age)}</span>
+            ${l.verified ? '<span class="verified-badge" title="Verified Listener">✓</span>' : ''}
+          </div>
+          <div class="listener-sub">${esc(l.city)} · ${l.totalCalls || 0} calls</div>
+          <div class="rating-row">★ ${l.rating || 4.8} <span class="muted small">(${l.ratingCount || 0})</span></div>
+        </div>
+        <button class="fav-btn ${l.isFavorite ? 'active' : ''}" title="Favorite">${l.isFavorite ? '♥' : '♡'}</button>
+      </div>
+
+      <p class="listener-bio">${esc(l.bio || '')}</p>
+
+      <div class="chip-row">
+        ${(l.languages || []).map((lang) => `<span class="chip lang">${esc(lang)}</span>`).join('')}
+        ${(l.topics || []).slice(0, 3).map((t) => `<span class="chip">${esc(t)}</span>`).join('')}
+      </div>
+
+      <div class="listener-rates-row">
+        <button class="call-action-btn audio" ${canAudio ? '' : 'disabled'} data-call="audio">
+          <strong>📞 Audio Call</strong>
+          <span>🪙 ${l.audioRate}/min</span>
+        </button>
+        <button class="call-action-btn video" ${canVideo ? '' : 'disabled'} data-call="video">
+          <strong>📹 Video Call</strong>
+          <span>${l.videoEnabled ? `🪙 ${l.videoRate}/min` : 'Audio Only'}</span>
+        </button>
+      </div>
+
+      <div class="listener-footer-actions">
+        <span class="status-pill ${esc(l.status)}">● ${esc(l.status)}</span>
+        <button class="btn btn-surface btn-sm" data-chat="1">💬 Message</button>
+      </div>
+    `;
+
+    card.querySelector('.fav-btn').addEventListener('click', async () => {
+      const res = await api(`/api/listeners/${l.id}/favorite`, { method: 'POST' });
+      l.isFavorite = res.isFavorite;
+      renderListeners();
+    });
+
+    card.querySelector('[data-call="audio"]').addEventListener('click', () => startCall(l, 'audio'));
+    card.querySelector('[data-call="video"]').addEventListener('click', () => startCall(l, 'video'));
+    card.querySelector('[data-chat="1"]').addEventListener('click', async () => {
+      switchView('chats');
+      await openChat(l.id, l);
+    });
+
+    grid.appendChild(card);
+  });
+}
+
+function initListenerFilters() {
+  ['#filter-search', '#filter-language', '#filter-topic', '#filter-status'].forEach((sel) => {
+    $(sel).addEventListener('input', loadListeners);
+    $(sel).addEventListener('change', loadListeners);
+  });
+  $('#filter-fav-btn').addEventListener('click', () => {
+    state.favoritesOnly = !state.favoritesOnly;
+    $('#filter-fav-btn').classList.toggle('btn-primary', state.favoritesOnly);
+    loadListeners();
+  });
+  $('#reset-listener-filters').addEventListener('click', () => {
+    $('#filter-search').value = '';
+    $('#filter-language').value = '';
+    $('#filter-topic').value = '';
+    $('#filter-status').value = '';
+    state.favoritesOnly = false;
+    $('#filter-fav-btn').classList.remove('btn-primary');
+    loadListeners();
+  });
+}
+
+/* ---------------- LISTENER STUDIO ---------------- */
+function populateStudio() {
+  const u = state.user;
+  if (!u || u.role !== 'listener') return;
+  const labelMap = { online: '● Online', busy: '● Busy', offline: '● Offline' };
+  $('#studio-status-label').textContent = labelMap[u.status] || '● Online';
+  $('#studio-earned-val').textContent = `💎 ${u.earnedCoins || 0}`;
+  $('#studio-calls-val').textContent = u.totalCalls || 0;
+  $('#studio-rating-val').textContent = `★ ${u.rating || 5.0}`;
+
+  $('#studio-status').value = u.status || 'online';
+  $('#studio-audio-on').checked = u.audioEnabled !== false;
+  $('#studio-video-on').checked = u.videoEnabled !== false;
+  $('#studio-audio-rate').value = u.audioRate || 15;
+  $('#studio-video-rate').value = u.videoRate || 30;
+}
+
+function initStudio() {
+  $('#studio-settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { user } = await api('/api/me', {
+        method: 'PUT',
+        body: JSON.stringify({
+          status: $('#studio-status').value,
+          audioEnabled: $('#studio-audio-on').checked,
+          videoEnabled: $('#studio-video-on').checked,
+          audioRate: Number($('#studio-audio-rate').value),
+          videoRate: Number($('#studio-video-rate').value)
+        })
+      });
+      state.user = user;
+      populateStudio();
+      showToast('Listener Studio settings updated!', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+/* ---------------- COINS & WALLET ---------------- */
+async function loadWallet() {
+  const data = await api('/api/wallet');
+  state.wallet = data;
+  if (state.user) {
+    state.user.coins = data.coins;
+    state.user.earnedCoins = data.earnedCoins;
+    syncUserUI();
+  }
+  renderWallet();
+}
+
+function renderPackCards(container, packs) {
+  container.innerHTML = packs.map((p) => `
+    <div class="pack-card ${p.tag === 'Popular' || p.tag === 'Best Value' ? 'popular' : ''}">
+      <span class="pack-tag">${esc(p.tag)}</span>
+      <div class="pack-coins">🪙 ${p.coins} Coins</div>
+      ${p.bonus ? `<div class="pack-bonus">${esc(p.bonus)}</div>` : '<div class="pack-bonus">&nbsp;</div>'}
+      <button type="button" class="btn btn-primary btn-sm" data-pack="${esc(p.id)}">Recharge ₹${p.priceInr}</button>
+    </div>
+  `).join('');
+
+  container.querySelectorAll('[data-pack]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/wallet/recharge', {
+          method: 'POST',
+          body: JSON.stringify({ packId: btn.dataset.pack })
+        });
+        state.user.coins = res.coins;
+        syncUserUI();
+        await loadWallet();
+        $('#recharge-modal').classList.add('hidden');
+        showToast(`${res.transaction.label} added!`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+}
+
+function renderWallet() {
+  const isListener = state.user?.role === 'listener';
+  $('#wallet-view-title').textContent = isListener ? 'Listener Earnings' : 'Coins & Recharge';
+  $('#wallet-view-sub').textContent = isListener
+    ? 'Track coins earned from calls & gift tips'
+    : 'Top up coins for audio & video calls with listeners';
+  $('#wallet-hero-label').textContent = isListener ? 'Earned Coin Balance' : 'Available Coin Balance';
+  $('#wallet-hero-balance').textContent = isListener
+    ? `💎 ${state.wallet.earnedCoins} Coins`
+    : `🪙 ${state.wallet.coins} Coins`;
+
+  $('#recharge-packs-section').classList.toggle('hidden', isListener);
+  $('#listener-payout-wrap').classList.toggle('hidden', !isListener);
+
+  if (!isListener) {
+    renderPackCards($('#coin-packs-grid'), state.wallet.packs || []);
+  }
+  renderPackCards($('#modal-packs-grid'), state.wallet.packs || []);
+
+  const txList = $('#transactions-list');
+  const txs = state.wallet.transactions || [];
+  if (!txs.length) {
+    txList.innerHTML = '<div class="muted small">No transactions yet.</div>';
+    return;
+  }
+  txList.innerHTML = txs.map((tx) => `
+    <div class="tx-row">
+      <div>
+        <strong>${esc(tx.label)}</strong>
+        <div class="muted small">${new Date(tx.createdAt).toLocaleString()}</div>
+      </div>
+      <span class="tx-amt ${tx.amount >= 0 ? 'pos' : 'neg'}">
+        ${tx.amount >= 0 ? `+${tx.amount}` : tx.amount} 🪙
+      </span>
+    </div>
+  `).join('');
+}
+
+function initWallet() {
+  const openRecharge = () => {
+    renderPackCards($('#modal-packs-grid'), state.wallet.packs || []);
+    $('#recharge-modal').classList.remove('hidden');
+  };
+  $('#quick-recharge-btn').addEventListener('click', openRecharge);
+  $('#header-recharge-btn').addEventListener('click', openRecharge);
+
+  $('#request-payout-btn').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/wallet/payout', {
+        method: 'POST',
+        body: JSON.stringify({ coins: state.wallet.earnedCoins })
+      });
+      state.user.earnedCoins = res.earnedCoins;
+      syncUserUI();
+      await loadWallet();
+      showToast(res.transaction.label, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+/* ---------------- LIVE AUDIO & VIDEO CALL ROOM ---------------- */
+function playTone(freq = 440, duration = 0.2) {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + duration);
+  } catch {}
+}
+
+async function startCall(listener, type) {
+  try {
+    const res = await api('/api/calls/start', {
+      method: 'POST',
+      body: JSON.stringify({ listenerId: listener.id, type })
+    });
+    openCallModal(res.call, res.listener, true);
+  } catch (err) {
+    if (err.status === 402) {
+      showToast(err.message, 'error');
+      renderPackCards($('#modal-packs-grid'), state.wallet.packs || []);
+      $('#recharge-modal').classList.remove('hidden');
+    } else {
+      showToast(err.message, 'error');
+    }
+  }
+}
+
+async function openCallModal(call, partner, isCaller) {
+  state.activeCall = call;
+  state.micMuted = false;
+  state.camOff = false;
+
+  $('#call-type-pill').textContent = call.type === 'video' ? '📹 Video Call' : '📞 Audio Call';
+  $('#call-timer').textContent = call.status === 'active' ? '00:00' : 'Ringing...';
+  $('#call-partner-avatar').src = partner.avatar || '/api/avatar/partner/0';
+  $('#call-partner-name').textContent = partner.name;
+  $('#call-partner-sub').textContent = call.status === 'active' ? 'Connected' : 'Calling...';
+  $('#call-coins-left').textContent = isCaller ? `🪙 ${state.user.coins}` : `💎 ${state.user.earnedCoins}`;
+  $('#call-rate-badge').textContent = `${call.ratePerMin}/min`;
+  $('#call-gift-bar').classList.toggle('hidden', !isCaller);
+  $('#btn-call-cam').classList.toggle('hidden', call.type !== 'video');
+  $('#btn-call-mute').classList.remove('off');
+  $('#btn-call-cam').classList.remove('off');
+
+  $('#remote-video').classList.add('hidden');
+  $('#remote-canvas').classList.add('hidden');
+  $('#audio-stage-visual').classList.remove('hidden');
+  $('#local-video').classList.add('hidden');
+
+  $('#call-modal').classList.remove('hidden');
+
+  // Attempt local media + WebRTC setup for real peer calls
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      state.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: call.type === 'video'
+      });
+      if (call.type === 'video') {
+        $('#local-video').srcObject = state.localStream;
+        $('#local-video').classList.remove('hidden');
+      }
+      if (!partner.isBot) {
+        setupWebRTC(call, isCaller);
+      }
+    }
+  } catch {
+    // Graceful fallback if no microphone/camera or permission declined
+  }
+
+  if (call.status === 'active') {
+    onCallConnected(partner);
+  }
+}
+
+function setupWebRTC(call, isCaller) {
+  const pc = new RTCPeerConnection({
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+  });
+  state.peerConn = pc;
+  if (state.localStream) {
+    state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
+  }
+  pc.ontrack = (ev) => {
+    const remoteVid = $('#remote-video');
+    remoteVid.srcObject = ev.streams[0];
+    remoteVid.classList.remove('hidden');
+    $('#audio-stage-visual').classList.add('hidden');
+    $('#remote-canvas').classList.add('hidden');
+  };
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate) {
+      api(`/api/calls/${call.id}/signal`, {
+        method: 'POST',
+        body: JSON.stringify({ signalType: 'ice', payload: ev.candidate })
+      }).catch(() => {});
+    }
+  };
+  if (isCaller) {
+    pc.createOffer().then(async (offer) => {
+      await pc.setLocalDescription(offer);
+      await api(`/api/calls/${call.id}/signal`, {
+        method: 'POST',
+        body: JSON.stringify({ signalType: 'offer', payload: offer })
+      });
+    }).catch(() => {});
+  }
+}
+
+function startSimulatedVideoFeed() {
+  const canvas = $('#remote-canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.classList.remove('hidden');
+  $('#audio-stage-visual').classList.add('hidden');
+  const img = new Image();
+  img.src = $('#call-partner-avatar').src;
+
+  let t = 0;
+  const draw = () => {
+    t += 0.04;
+    const g = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    g.addColorStop(0, '#1e133a');
+    g.addColorStop(1, '#3b153c');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle animated audio wave bars
+    ctx.fillStyle = 'rgba(236, 72, 153, 0.35)';
+    for (let i = 0; i < 24; i++) {
+      const h = 14 + Math.abs(Math.sin(t + i * 0.45)) * 42;
+      ctx.fillRect(40 + i * 24, canvas.height - 22 - h, 10, h);
+    }
+
+    if (img.complete) {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2 - 15;
+      const r = 96;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 4 + Math.sin(t * 2) * 3, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(236, 72, 153, 0.7)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+      ctx.restore();
+    }
+    state.callCanvasRaf = requestAnimationFrame(draw);
+  };
+  draw();
+}
+
+function onCallConnected() {
+  if (!state.activeCall) return;
+  playTone(660, 0.18);
+  $('#call-partner-sub').textContent = 'Live Connected';
+
+  if (state.activeCall.type === 'video' && $('#remote-video').classList.contains('hidden')) {
+    startSimulatedVideoFeed();
+  }
+
+  clearInterval(state.callTimerId);
+  const startMs = Date.now();
+  $('#call-timer').textContent = '00:00';
+  state.callTimerId = setInterval(() => {
+    const sec = Math.floor((Date.now() - startMs) / 1000);
+    $('#call-timer').textContent = formatDuration(sec);
+  }, 1000);
+}
+
+function cleanupCallRoom(endedCall, reason) {
+  clearInterval(state.callTimerId);
+  cancelAnimationFrame(state.callCanvasRaf);
+  if (state.localStream) {
+    state.localStream.getTracks().forEach((t) => t.stop());
+    state.localStream = null;
+  }
+  if (state.peerConn) {
+    state.peerConn.close();
+    state.peerConn = null;
+  }
+
+  const partnerName = $('#call-partner-name').textContent;
+  const wasCaller = state.user?.id === endedCall.callerId;
+  state.activeCall = null;
+  $('#call-modal').classList.add('hidden');
+
+  if (reason === 'declined') {
+    showToast(`${partnerName} declined the call`, 'info');
+    return;
+  }
+  if (reason === 'insufficient_coins') {
+    showToast('Call ended — low coin balance! Recharge to keep talking.', 'error');
+  }
+
+  state.lastEndedCall = endedCall;
+  $('#summary-partner-line').textContent = `${endedCall.type === 'video' ? 'Video' : 'Audio'} Call with ${partnerName}`;
+  $('#summary-duration').textContent = formatDuration(endedCall.durationSec || 0);
+  $('#summary-coins').textContent = `🪙 ${endedCall.coinsCharged || 0}`;
+  $('#summary-rating-box').classList.toggle('hidden', !wasCaller || !endedCall.connectedAt);
+  $$('.star-btn').forEach((b) => b.classList.remove('lit'));
+  $('#call-summary-modal').classList.remove('hidden');
+}
+
+function initCallControls() {
+  $('#btn-call-mute').addEventListener('click', () => {
+    state.micMuted = !state.micMuted;
+    $('#btn-call-mute').classList.toggle('off', state.micMuted);
+    $('#btn-call-mute').textContent = state.micMuted ? '🔇' : '🎤';
+    if (state.localStream) {
+      state.localStream.getAudioTracks().forEach((t) => { t.enabled = !state.micMuted; });
+    }
+  });
+
+  $('#btn-call-cam').addEventListener('click', () => {
+    state.camOff = !state.camOff;
+    $('#btn-call-cam').classList.toggle('off', state.camOff);
+    if (state.localStream) {
+      state.localStream.getVideoTracks().forEach((t) => { t.enabled = !state.camOff; });
+    }
+  });
+
+  $('#btn-call-end').addEventListener('click', async () => {
+    if (!state.activeCall) return;
+    const callId = state.activeCall.id;
+    const { call } = await api(`/api/calls/${callId}/end`, { method: 'POST' }).catch(() => ({ call: state.activeCall }));
+    cleanupCallRoom(call, 'ended');
+    loadWallet();
+    loadCallHistory();
+  });
+
+  $$('.gift-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.activeCall) return;
+      try {
+        await api(`/api/calls/${state.activeCall.id}/tip`, {
+          method: 'POST',
+          body: JSON.stringify({ giftId: btn.dataset.gift })
+        });
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  $('#btn-accept-call').addEventListener('click', async () => {
+    if (!state.incomingCall) return;
+    const { call, caller } = state.incomingCall;
+    $('#incoming-call-modal').classList.add('hidden');
+    state.incomingCall = null;
+    try {
+      const res = await api(`/api/calls/${call.id}/accept`, { method: 'POST' });
+      openCallModal(res.call, caller, false);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#btn-decline-call').addEventListener('click', async () => {
+    if (!state.incomingCall) return;
+    const { call } = state.incomingCall;
+    $('#incoming-call-modal').classList.add('hidden');
+    state.incomingCall = null;
+    await api(`/api/calls/${call.id}/decline`, { method: 'POST' }).catch(() => {});
+  });
+
+  $$('.star-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const stars = Number(btn.dataset.star);
+      $$('.star-btn').forEach((b) => b.classList.toggle('lit', Number(b.dataset.star) <= stars));
+      if (state.lastEndedCall) {
+        await api(`/api/calls/${state.lastEndedCall.id}/rate`, {
+          method: 'POST',
+          body: JSON.stringify({ rating: stars })
+        }).catch(() => {});
+        showToast(`Rated ${stars} ★ — thanks!`, 'success');
+      }
+    });
+  });
+
+  $('#summary-close-btn').addEventListener('click', () => {
+    $('#call-summary-modal').classList.add('hidden');
+  });
+}
+
+/* ---------------- CALL HISTORY ---------------- */
+async function loadCallHistory() {
+  const { calls } = await api('/api/calls/history');
+  const list = $('#call-history-list');
+  if (!calls.length) {
+    list.innerHTML = '<div class="empty-state"><div class="empty-icon">📞</div><h3>No calls yet</h3><p class="muted">Start an audio or video call with any online listener!</p></div>';
+    return;
+  }
+  list.innerHTML = calls.map((c) => `
+    <div class="history-card">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <img src="${esc(c.partner?.avatar || '')}" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;" />
+        <div>
+          <strong>${c.type === 'video' ? '📹' : '📞'} ${esc(c.partner?.name || 'Member')}</strong>
+          <div class="muted small">${formatDuration(c.durationSec || 0)} · ${new Date(c.startedAt).toLocaleString()}</div>
+        </div>
+      </div>
+      <div style="text-align:right;">
+        <strong style="color:var(--gold);">🪙 ${c.coinsCharged || 0}</strong>
+        <div class="muted small">${esc(c.status)}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+/* ---------------- CHATS ---------------- */
+async function loadChats() {
+  const { chats } = await api('/api/chats');
+  state.chats = chats;
+  const unread = chats.reduce((s, c) => s + (c.unreadCount || 0), 0);
+  const badge = $('#badge-chats');
+  badge.textContent = unread;
+  badge.classList.toggle('hidden', unread === 0);
+  renderChatsList();
+}
+
+function renderChatsList() {
+  const q = ($('#chat-search').value || '').trim().toLowerCase();
+  const list = $('#conversations-list');
+  const filtered = state.chats.filter((c) => c.partner.name.toLowerCase().includes(q));
+  if (!filtered.length) {
+    list.innerHTML = '<div class="muted small" style="padding:18px;text-align:center;">No messages yet. Message a listener from the directory!</div>';
+    return;
+  }
+  list.innerHTML = filtered.map((c) => `
+    <button class="conv-item ${c.partner.id === state.activeChatPartnerId ? 'active' : ''}" data-pid="${esc(c.partner.id)}">
+      <img src="${esc(c.partner.avatar)}" alt="${esc(c.partner.name)}" />
+      <div class="conv-meta">
+        <div class="conv-top">
+          <strong>${esc(c.partner.name)}</strong>
+          ${c.unreadCount ? `<span class="unread-dot">${c.unreadCount}</span>` : `<span class="muted small">${formatTime(c.lastMessage?.createdAt)}</span>`}
+        </div>
+        <div class="conv-preview">${esc(c.lastMessage?.text || '')}</div>
+      </div>
+    </button>
+  `).join('');
+
+  list.querySelectorAll('.conv-item').forEach((el) => {
+    el.addEventListener('click', () => openChat(el.dataset.pid));
+  });
+}
+
+async function openChat(partnerId, fallbackPartner = null) {
+  state.activeChatPartnerId = partnerId;
+  $('.chat-layout').classList.add('mobile-chat-open');
+  $('#chat-empty-state').classList.add('hidden');
+  $('#chat-active-pane').classList.remove('hidden');
+  $('#typing-indicator').classList.add('hidden');
+
+  const data = await api(`/api/chats/${partnerId}/messages`);
+  const partner = data.partner || fallbackPartner;
+  $('#chat-partner-avatar').src = partner.avatar || '';
+  $('#chat-partner-name').textContent = partner.name;
+  $('#chat-partner-meta').textContent = partner.role === 'listener'
+    ? `${partner.status || 'online'} · 📞 ${partner.audioRate}/m · 📹 ${partner.videoRate}/m`
+    : partner.city || 'Member';
+
+  const canCall = state.user?.role === 'user' && partner.role === 'listener';
+  $('#chat-audio-call-btn').classList.toggle('hidden', !canCall);
+  $('#chat-video-call-btn').classList.toggle('hidden', !canCall || partner.videoEnabled === false);
+  $('#chat-audio-call-btn').onclick = () => startCall(partner, 'audio');
+  $('#chat-video-call-btn').onclick = () => startCall(partner, 'video');
+
+  const box = $('#chat-messages');
+  box.innerHTML = '';
+  data.messages.forEach(appendMessageBubble);
+  await loadChats();
+}
+
+function appendMessageBubble(msg) {
+  const box = $('#chat-messages');
+  if (box.querySelector(`[data-msg-id="${msg.id}"]`)) return;
+  const isMe = msg.senderId === state.user.id;
+  const row = document.createElement('div');
+  row.className = `msg-row ${isMe ? 'me' : 'them'}`;
+  row.dataset.msgId = msg.id;
+  row.innerHTML = `
+    <div class="msg-bubble">${esc(msg.text)}</div>
+    <div class="msg-time">${formatTime(msg.createdAt)}</div>
+  `;
+  box.appendChild(row);
+  box.scrollTop = box.scrollHeight;
+}
+
+function initChats() {
+  $('#chat-search').addEventListener('input', renderChatsList);
+  $('#chat-back-btn').addEventListener('click', () => $('.chat-layout').classList.remove('mobile-chat-open'));
+  $('#chat-safety-btn').addEventListener('click', () => {
+    if (!state.activeChatPartnerId) return;
+    $('#safety-partner-name').textContent = $('#chat-partner-name').textContent;
+    $('#safety-modal').classList.remove('hidden');
+  });
+  $('#btn-report-block').addEventListener('click', async () => {
+    if (!state.activeChatPartnerId) return;
+    await api('/api/safety/report', {
+      method: 'POST',
+      body: JSON.stringify({ targetId: state.activeChatPartnerId, reason: $('#report-reason').value })
+    });
+    $('#safety-modal').classList.add('hidden');
+    state.activeChatPartnerId = null;
+    $('#chat-active-pane').classList.add('hidden');
+    $('#chat-empty-state').classList.remove('hidden');
+    showToast('User reported and blocked', 'info');
+    loadChats();
+    if (state.user.role === 'user') loadListeners();
+  });
+
+  $('#chat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('#chat-input');
+    const text = input.value.trim();
+    if (!text || !state.activeChatPartnerId) return;
+    input.value = '';
+    const { message } = await api(`/api/chats/${state.activeChatPartnerId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text })
+    });
+    appendMessageBubble(message);
+    await loadChats();
+  });
+}
+
+/* ---------------- PROFILE EDITOR ---------------- */
+function populateProfileEditor() {
+  const u = state.user;
+  if (!u) return;
+  $('#prof-avatar-preview').src = u.avatar || '';
+  $('#prof-preview-name').textContent = `${u.name}, ${u.age}`;
+  $('#prof-preview-role').textContent = u.role === 'listener' ? 'Female Listener' : 'Male User';
+  $('#prof-name').value = u.name || '';
+  $('#prof-age').value = u.age || 24;
+  $('#prof-city').value = u.city || '';
+  $('#prof-bio').value = u.bio || '';
+
+  state.editingLangs = new Set(u.languages || []);
+  state.editingTopics = new Set(u.topics || []);
+
+  const renderChips = (el, items, set) => {
+    el.innerHTML = items.map((t) => `<button type="button" class="interest-toggle ${set.has(t) ? 'selected' : ''}" data-val="${esc(t)}">${esc(t)}</button>`).join('');
+    el.querySelectorAll('.interest-toggle').forEach((b) => {
+      b.addEventListener('click', () => {
+        const val = b.dataset.val;
+        if (set.has(val)) set.delete(val);
+        else set.add(val);
+        b.classList.toggle('selected');
+      });
+    });
+  };
+  renderChips($('#lang-picker'), ALL_LANGUAGES, state.editingLangs);
+  renderChips($('#topic-picker'), ALL_TOPICS, state.editingTopics);
+}
+
+function initProfile() {
+  $('#avatar-upload-input').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const { avatar } = await api('/api/me/avatar', {
+          method: 'POST',
+          body: JSON.stringify({ dataUrl: reader.result })
+        });
+        state.user.avatar = avatar;
+        syncUserUI();
+        populateProfileEditor();
+        showToast('Photo updated!', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+
+  $('#profile-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { user } = await api('/api/me', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: $('#prof-name').value.trim(),
+          age: Number($('#prof-age').value),
+          city: $('#prof-city').value.trim(),
+          bio: $('#prof-bio').value.trim(),
+          languages: Array.from(state.editingLangs),
+          topics: Array.from(state.editingTopics)
+        })
+      });
+      state.user = user;
+      syncUserUI();
+      populateProfileEditor();
+      showToast('Profile saved!', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+function initModals() {
+  $$('.modal-close').forEach((btn) => {
+    btn.addEventListener('click', () => $(`#${btn.dataset.close}`).classList.add('hidden'));
+  });
+  $$('.modal-overlay').forEach((overlay) => {
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay && overlay.id !== 'call-modal' && overlay.id !== 'live-room-modal') {
+        overlay.classList.add('hidden');
+      }
+    });
+  });
+}
+
+/* ---------------- LIVE STREAMS (GO LIVE & WATCH LIVE) ---------------- */
+async function loadLiveStreams() {
+  const { streams } = await api('/api/live');
+  state.liveStreams = streams || [];
+  const badge = $('#badge-live');
+  badge.textContent = state.liveStreams.length;
+  badge.classList.toggle('hidden', state.liveStreams.length === 0);
+  if ($('#live-go-btn')) {
+    $('#live-go-btn').classList.toggle('hidden', state.user?.role !== 'listener');
+  }
+  renderLiveStreams();
+}
+
+function renderLiveStreams() {
+  const grid = $('#live-streams-grid');
+  const empty = $('#empty-live');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  if (!state.liveStreams.length) {
+    grid.classList.add('hidden');
+    empty.classList.remove('hidden');
+    return;
+  }
+  grid.classList.remove('hidden');
+  empty.classList.add('hidden');
+
+  state.liveStreams.forEach((s) => {
+    const card = document.createElement('article');
+    card.className = 'live-stream-card';
+    card.innerHTML = `
+      <div class="live-card-cover">
+        <div class="live-card-top-badges">
+          <span class="live-pill-badge">🔴 LIVE · ${s.mode === 'video' ? 'VIDEO' : 'AUDIO'}</span>
+          <span class="viewer-pill">👁 ${s.viewerCount}</span>
+        </div>
+        <img src="${esc(s.host.avatar)}" alt="${esc(s.host.name)}" />
+      </div>
+      <div class="live-card-body">
+        <h3>${esc(s.title)}</h3>
+        <div class="muted small">${esc(s.host.name)} · ${esc(s.topic)} · 🎁 ${s.totalGifts || 0} 🪙</div>
+        <button type="button" class="btn btn-live btn-full" data-join="1">
+          ${s.hostId === state.user?.id ? 'Open My Live Room' : 'Join Live Room'}
+        </button>
+      </div>
+    `;
+    const joinFn = () => joinLiveStream(s.id);
+    card.querySelector('.live-card-cover').addEventListener('click', joinFn);
+    card.querySelector('[data-join="1"]').addEventListener('click', joinFn);
+    grid.appendChild(card);
+  });
+}
+
+async function createLiveHostPeer(streamId, viewerId) {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  state.livePeerConns.set(viewerId, pc);
+  if (state.liveLocalStream) {
+    state.liveLocalStream.getTracks().forEach((t) => pc.addTrack(t, state.liveLocalStream));
+  }
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      api(`/api/live/${streamId}/signal`, {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId: viewerId, signalType: 'ice', payload: e.candidate })
+      }).catch(() => {});
+    }
+  };
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await api(`/api/live/${streamId}/signal`, {
+    method: 'POST',
+    body: JSON.stringify({ targetUserId: viewerId, signalType: 'offer', payload: offer })
+  });
+}
+
+function startSimulatedLiveCanvas(avatarSrc) {
+  const canvas = $('#live-canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.classList.remove('hidden');
+  $('#live-audio-visual').classList.add('hidden');
+  const img = new Image();
+  img.src = avatarSrc;
+  let t = 0;
+  const draw = () => {
+    t += 0.04;
+    const g = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    g.addColorStop(0, '#2a133d');
+    g.addColorStop(1, '#120c24');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+    for (let i = 0; i < 24; i++) {
+      const h = 12 + Math.abs(Math.sin(t + i * 0.45)) * 38;
+      ctx.fillRect(40 + i * 24, canvas.height - 20 - h, 10, h);
+    }
+    if (img.complete) {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2 - 12;
+      const r = 90;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 4 + Math.sin(t * 2) * 3, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.75)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+      ctx.restore();
+    }
+    state.liveCanvasRaf = requestAnimationFrame(draw);
+  };
+  draw();
+}
+
+function appendLiveComment(c) {
+  const box = $('#live-comments-list');
+  if (box.querySelector(`[data-lc-id="${c.id}"]`)) return;
+  const div = document.createElement('div');
+  const cls = c.role === 'gift' ? 'gift' : c.role === 'listener' ? 'host' : '';
+  div.className = `live-comment-item ${cls}`;
+  div.dataset.lcId = c.id;
+  div.innerHTML = `<strong>${esc(c.name)}</strong><span>${esc(c.text)}</span>`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function openLiveRoomModal(stream) {
+  state.activeLiveStream = stream;
+  state.liveMicMuted = false;
+  state.liveCamOff = false;
+  const isHost = stream.hostId === state.user.id;
+
+  $('#live-room-mode-pill').textContent = stream.mode === 'video' ? '📹 Video Live' : '🎙 Audio Live';
+  $('#live-viewer-pill').textContent = `👁 ${stream.viewerCount} watching`;
+  $('#live-room-title').textContent = stream.title;
+  $('#live-room-host-line').textContent = `${stream.host.name} · ${stream.topic}`;
+  $('#live-host-avatar').src = stream.host.avatar;
+  $('#live-gifts-total').textContent = `🎁 ${stream.totalGifts || 0} 🪙`;
+  $('#live-room-coins').textContent = state.user.role === 'listener'
+    ? `💎 ${state.user.earnedCoins || 0}`
+    : `🪙 ${state.user.coins || 0}`;
+
+  $('#btn-leave-end-live').textContent = isHost ? 'End Live' : 'Leave';
+  $('#live-host-controls').classList.toggle('hidden', !isHost);
+  $('#live-viewer-actions').classList.toggle('hidden', isHost);
+  $('#btn-live-cam').classList.toggle('hidden', stream.mode !== 'video');
+  $('#btn-live-mute').classList.remove('off');
+  $('#btn-live-cam').classList.remove('off');
+
+  $('#live-remote-video').classList.add('hidden');
+  $('#live-host-video').classList.add('hidden');
+  $('#live-canvas').classList.add('hidden');
+  $('#live-audio-visual').classList.remove('hidden');
+
+  const box = $('#live-comments-list');
+  box.innerHTML = '';
+  (stream.comments || []).forEach(appendLiveComment);
+
+  $('#live-room-modal').classList.remove('hidden');
+
+  if (isHost) {
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        state.liveLocalStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: stream.mode === 'video'
+        });
+        if (stream.mode === 'video') {
+          const hv = $('#live-host-video');
+          hv.srcObject = state.liveLocalStream;
+          hv.classList.remove('hidden');
+          $('#live-audio-visual').classList.add('hidden');
+        }
+      }
+    } catch {
+      if (stream.mode === 'video') startSimulatedLiveCanvas(stream.host.avatar);
+    }
+  } else if (stream.mode === 'video') {
+    startSimulatedLiveCanvas(stream.host.avatar);
+  }
+}
+
+async function joinLiveStream(streamId) {
+  try {
+    const { stream } = await api(`/api/live/${streamId}/join`, { method: 'POST' });
+    await openLiveRoomModal(stream);
+  } catch (err) {
+    showToast(err.message, 'error');
+    loadLiveStreams();
+  }
+}
+
+function closeLiveRoomModal() {
+  cancelAnimationFrame(state.liveCanvasRaf);
+  if (state.liveLocalStream) {
+    state.liveLocalStream.getTracks().forEach((t) => t.stop());
+    state.liveLocalStream = null;
+  }
+  for (const pc of state.livePeerConns.values()) {
+    pc.close();
+  }
+  state.livePeerConns.clear();
+  state.activeLiveStream = null;
+  $('#live-room-modal').classList.add('hidden');
+}
+
+function initLiveRooms() {
+  $('#live-go-btn').addEventListener('click', () => switchView('studio'));
+
+  $('#go-live-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { stream } = await api('/api/live/start', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: $('#live-title-input').value.trim(),
+          mode: $('#live-mode-select').value,
+          topic: $('#live-topic-select').value
+        })
+      });
+      showToast('You are now LIVE! 🔴', 'success');
+      await loadLiveStreams();
+      await openLiveRoomModal(stream);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#btn-leave-end-live').addEventListener('click', async () => {
+    const stream = state.activeLiveStream;
+    if (!stream) return closeLiveRoomModal();
+    const isHost = stream.hostId === state.user.id;
+    await api(`/api/live/${stream.id}/${isHost ? 'end' : 'leave'}`, { method: 'POST' }).catch(() => {});
+    closeLiveRoomModal();
+    await loadLiveStreams();
+  });
+
+  $('#btn-live-mute').addEventListener('click', () => {
+    state.liveMicMuted = !state.liveMicMuted;
+    $('#btn-live-mute').classList.toggle('off', state.liveMicMuted);
+    $('#btn-live-mute').textContent = state.liveMicMuted ? '🔇' : '🎤';
+    if (state.liveLocalStream) {
+      state.liveLocalStream.getAudioTracks().forEach((t) => { t.enabled = !state.liveMicMuted; });
+    }
+  });
+
+  $('#btn-live-cam').addEventListener('click', () => {
+    state.liveCamOff = !state.liveCamOff;
+    $('#btn-live-cam').classList.toggle('off', state.liveCamOff);
+    if (state.liveLocalStream) {
+      state.liveLocalStream.getVideoTracks().forEach((t) => { t.enabled = !state.liveCamOff; });
+    }
+  });
+
+  $('#live-comment-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('#live-comment-input');
+    const text = input.value.trim();
+    if (!text || !state.activeLiveStream) return;
+    input.value = '';
+    try {
+      const { comment } = await api(`/api/live/${state.activeLiveStream.id}/comment`, {
+        method: 'POST',
+        body: JSON.stringify({ text })
+      });
+      appendLiveComment(comment);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $$('.live-gift-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.activeLiveStream) return;
+      try {
+        const res = await api(`/api/live/${state.activeLiveStream.id}/gift`, {
+          method: 'POST',
+          body: JSON.stringify({ giftId: btn.dataset.gift })
+        });
+        state.user.coins = res.coins;
+        syncUserUI();
+        $('#live-room-coins').textContent = `🪙 ${state.user.coins}`;
+        loadWallet();
+      } catch (err) {
+        if (err.status === 402) {
+          showToast(err.message, 'error');
+          renderPackCards($('#modal-packs-grid'), state.wallet.packs || []);
+          $('#recharge-modal').classList.remove('hidden');
+        } else {
+          showToast(err.message, 'error');
+        }
+      }
+    });
+  });
+
+  $('#live-1on1-btn').addEventListener('click', async () => {
+    const stream = state.activeLiveStream;
+    if (!stream) return;
+    const host = stream.host;
+    const mode = stream.mode === 'video' && host.videoEnabled ? 'video' : 'audio';
+    await api(`/api/live/${stream.id}/leave`, { method: 'POST' }).catch(() => {});
+    closeLiveRoomModal();
+    startCall(host, mode);
+  });
+}
+
+/* ---------------- BOOTSTRAP ---------------- */
+async function bootstrap() {
+  initTheme();
+  initAuth();
+  initNav();
+  initListenerFilters();
+  initStudio();
+  initWallet();
+  initCallControls();
+  initLiveRooms();
+  initChats();
+  initProfile();
+  initModals();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  try {
+    const { user } = await api('/api/me');
+    await enterApp(user);
+  } catch {}
+}
+
+bootstrap();

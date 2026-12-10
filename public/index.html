@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#7c3aed" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>FrndConnect — Audio & Video Connect with Friendly Listeners</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- AUTH / LANDING VIEW -->
+  <section id="auth-view" class="auth-view">
+    <div class="auth-backdrop"></div>
+    <div class="auth-shell">
+      <div class="auth-hero">
+        <div class="brand-pill">
+          <span class="brand-icon">🎧</span>
+          <span>FrndConnect</span>
+        </div>
+        <h1>Real talks, friendly voices, <span class="gradient-text">anytime</span>.</h1>
+        <p class="auth-lead">
+          Connect instantly with verified female listeners for judgement-free friendship, life talks, and stress relief over private Audio & Video calls.
+        </p>
+        <div class="auth-feature-list">
+          <div class="auth-feature">
+            <span class="feat-icon">🪙</span>
+            <div>
+              <strong>Simple Coin Wallet</strong>
+              <span>Recharge coins anytime & pay only per minute on calls</span>
+            </div>
+          </div>
+          <div class="auth-feature">
+            <span class="feat-icon">📹</span>
+            <div>
+              <strong>HD Audio & Video Calls</strong>
+              <span>Choose voice-only audio calls or face-to-face video catchups</span>
+            </div>
+          </div>
+          <div class="auth-feature">
+            <span class="feat-icon">🛡</span>
+            <div>
+              <strong>Safe & Private Space</strong>
+              <span>Verified listeners, instant mute, block, and report controls</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="auth-card glass-card">
+        <div class="auth-tabs">
+          <button class="auth-tab active" data-auth-tab="login">Sign In</button>
+          <button class="auth-tab" data-auth-tab="register">Create Account</button>
+        </div>
+
+        <form id="login-form" class="auth-form">
+          <div class="field">
+            <label for="login-email">Email</label>
+            <input id="login-email" type="email" placeholder="karthik@frndconnect.app" required />
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <input id="login-password" type="password" placeholder="••••••••" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        </form>
+
+        <form id="register-form" class="auth-form hidden">
+          <div class="field">
+            <label for="reg-role">Join As</label>
+            <select id="reg-role">
+              <option value="user">User (Male) — Recharge Coins & Call Listeners</option>
+              <option value="listener">Listener (Female) — Accept Calls & Earn Coins</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="reg-name">Name</label>
+              <input id="reg-name" type="text" placeholder="Your name" required />
+            </div>
+            <div class="field">
+              <label for="reg-age">Age</label>
+              <input id="reg-age" type="number" min="18" max="99" value="24" required />
+            </div>
+          </div>
+          <div class="field">
+            <label for="reg-city">City</label>
+            <input id="reg-city" type="text" value="Chennai" required />
+          </div>
+          <div id="reg-listener-rates" class="field-row hidden">
+            <div class="field">
+              <label for="reg-audio-rate">Audio Rate (coins/min)</label>
+              <input id="reg-audio-rate" type="number" min="5" max="100" value="15" />
+            </div>
+            <div class="field">
+              <label for="reg-video-rate">Video Rate (coins/min)</label>
+              <input id="reg-video-rate" type="number" min="10" max="200" value="30" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="reg-email">Email</label>
+            <input id="reg-email" type="email" placeholder="you@example.com" required />
+          </div>
+          <div class="field">
+            <label for="reg-password">Password (min 6 chars)</label>
+            <input id="reg-password" type="password" minlength="6" placeholder="••••••••" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+        </form>
+
+        <div class="auth-divider"><span>instant demo access</span></div>
+        <div class="demo-btn-stack">
+          <button id="demo-user-btn" type="button" class="btn btn-outline btn-full">
+            👨 Try as Male User — Karthik (500 🪙)
+          </button>
+          <button id="demo-listener-btn" type="button" class="btn btn-surface btn-full">
+            👩 Try as Female Listener — Divya (Online)
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN APPLICATION SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <div class="brand-logo">
+            <span class="brand-icon">🎧</span>
+            <span>FrndConnect</span>
+          </div>
+          <button id="theme-toggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme">◐</button>
+        </div>
+
+        <button id="sidebar-profile-pill" class="user-pill" type="button">
+          <img id="sidebar-avatar" src="" alt="Your avatar" />
+          <div class="user-pill-info">
+            <strong id="sidebar-name">Karthik</strong>
+            <span id="sidebar-role-badge">User · Chennai</span>
+          </div>
+        </button>
+
+        <div id="sidebar-wallet-box" class="wallet-pill-card">
+          <div>
+            <span class="wallet-label" id="sidebar-wallet-label">Coin Balance</span>
+            <strong class="wallet-amount" id="sidebar-wallet-value">🪙 500</strong>
+          </div>
+          <button id="quick-recharge-btn" class="btn btn-primary btn-sm">+ Recharge</button>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list" aria-label="Primary Navigation">
+        <button class="nav-item active" data-view="listeners" data-roles="user">
+          <span class="nav-icon">🎙</span>
+          <span class="nav-label">Listeners</span>
+        </button>
+        <button class="nav-item" data-view="studio" data-roles="listener">
+          <span class="nav-icon">📡</span>
+          <span class="nav-label">Listener Studio</span>
+        </button>
+        <button class="nav-item" data-view="live" data-roles="user,listener">
+          <span class="nav-icon">🔴</span>
+          <span class="nav-label">Live Rooms</span>
+          <span id="badge-live" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="chats" data-roles="user,listener">
+          <span class="nav-icon">💬</span>
+          <span class="nav-label">Chats</span>
+          <span id="badge-chats" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="wallet" data-roles="user,listener">
+          <span class="nav-icon">🪙</span>
+          <span class="nav-label" id="nav-wallet-label">Coin Wallet</span>
+        </button>
+        <button class="nav-item" data-view="history" data-roles="user,listener">
+          <span class="nav-icon">📞</span>
+          <span class="nav-label">Call History</span>
+        </button>
+        <button class="nav-item" data-view="profile" data-roles="user,listener">
+          <span class="nav-icon">👤</span>
+          <span class="nav-label">Profile</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="logout-btn" class="btn btn-ghost btn-full">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main-stage">
+      <!-- MOBILE TOP BAR -->
+      <div class="mobile-topbar">
+        <div class="brand-logo"><span class="brand-icon">🎧</span><span>FrndConnect</span></div>
+        <button id="mobile-wallet-btn" class="wallet-chip">🪙 <span id="mobile-coin-count">500</span></button>
+      </div>
+
+      <!-- LISTENERS DIRECTORY (MALE USER) -->
+      <section id="view-listeners" class="view active">
+        <header class="view-header">
+          <div>
+            <h2>Connect with Listeners</h2>
+            <p class="muted">Pick a friendly listener for instant Audio or Video calls</p>
+          </div>
+          <div class="header-actions">
+            <button id="header-recharge-btn" class="btn btn-primary btn-sm">🪙 Recharge Coins</button>
+          </div>
+        </header>
+
+        <div class="filter-bar glass-card">
+          <input id="filter-search" type="search" class="search-input" placeholder="Search by name, topic, or city..." />
+          <select id="filter-language">
+            <option value="">All Languages</option>
+            <option value="Tamil">Tamil</option>
+            <option value="English">English</option>
+            <option value="Hindi">Hindi</option>
+            <option value="Malayalam">Malayalam</option>
+            <option value="Telugu">Telugu</option>
+          </select>
+          <select id="filter-topic">
+            <option value="">All Topics</option>
+            <option value="Friendship">Friendship</option>
+            <option value="Stress Relief">Stress Relief</option>
+            <option value="Career Stress">Career Stress</option>
+            <option value="Late Night Talk">Late Night Talk</option>
+            <option value="Music & Movies">Music & Movies</option>
+            <option value="Heartbreak Support">Heartbreak Support</option>
+            <option value="Casual Chat">Casual Chat</option>
+          </select>
+          <select id="filter-status">
+            <option value="">Any Availability</option>
+            <option value="online">Online Now</option>
+            <option value="busy">Busy</option>
+          </select>
+          <button id="filter-fav-btn" class="btn btn-surface btn-sm" type="button">♡ Favorites</button>
+        </div>
+
+        <div id="listeners-grid" class="listeners-grid"></div>
+        <div id="empty-listeners" class="empty-state hidden">
+          <div class="empty-icon">🎧</div>
+          <h3>No listeners match those filters</h3>
+          <p class="muted">Try clearing your language or availability filters.</p>
+          <button id="reset-listener-filters" class="btn btn-primary" style="margin-top:12px;">Show All Listeners</button>
+        </div>
+      </section>
+
+      <!-- LISTENER STUDIO (FEMALE LISTENER) -->
+      <section id="view-studio" class="view">
+        <header class="view-header">
+          <div>
+            <h2>Listener Studio</h2>
+            <p class="muted">Manage your availability, per-minute coin rates, and live incoming calls</p>
+          </div>
+        </header>
+
+        <div class="studio-stats-row">
+          <div class="glass-card stat-box">
+            <span class="muted small">Current Status</span>
+            <strong id="studio-status-label" class="status-text-online">● Online</strong>
+          </div>
+          <div class="glass-card stat-box">
+            <span class="muted small">Earned Coins</span>
+            <strong id="studio-earned-val">💎 2,450</strong>
+          </div>
+          <div class="glass-card stat-box">
+            <span class="muted small">Total Calls</span>
+            <strong id="studio-calls-val">318</strong>
+          </div>
+          <div class="glass-card stat-box">
+            <span class="muted small">Listener Rating</span>
+            <strong id="studio-rating-val">★ 4.9</strong>
+          </div>
+        </div>
+
+        <form id="go-live-form" class="glass-card panel-box go-live-card" style="margin-bottom:18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div>
+              <h3>🔴 Go Live with Users</h3>
+              <p class="muted small" style="margin:4px 0 0;">Broadcast an interactive Audio or Video Live Room & earn Gift Coins!</p>
+            </div>
+            <span class="live-pill-badge">LIVE BROADCAST</span>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="live-title-input">Live Stream Title</label>
+              <input id="live-title-input" type="text" placeholder="Evening Chill & Music Talk 🎧" maxlength="90" required />
+            </div>
+            <div class="field">
+              <label for="live-mode-select">Broadcast Mode</label>
+              <select id="live-mode-select">
+                <option value="video">📹 Video Live</option>
+                <option value="audio">🎙 Audio Live</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="live-topic-select">Topic</label>
+              <select id="live-topic-select">
+                <option value="Friendship">Friendship</option>
+                <option value="Music & Movies">Music & Movies</option>
+                <option value="Late Night Talk">Late Night Talk</option>
+                <option value="Stress Relief">Stress Relief</option>
+                <option value="Career Stress">Career Stress</option>
+                <option value="Casual Chat">Casual Chat</option>
+              </select>
+            </div>
+            <div class="field" style="justify-content:flex-end;">
+              <button type="submit" class="btn btn-live btn-full">🔴 Start Live Now</button>
+            </div>
+          </div>
+        </form>
+
+        <form id="studio-settings-form" class="glass-card panel-box">
+          <h3>Availability & Call Rates</h3>
+          <div class="field-row">
+            <div class="field">
+              <label for="studio-status">Availability Status</label>
+              <select id="studio-status">
+                <option value="online">🟢 Online — Ready for Calls</option>
+                <option value="busy">🟡 Busy — Temporarily Away</option>
+                <option value="offline">⚫ Offline</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Supported Call Types</label>
+              <div class="toggle-row">
+                <label class="check-pill"><input id="studio-audio-on" type="checkbox" checked /> 📞 Audio Calls</label>
+                <label class="check-pill"><input id="studio-video-on" type="checkbox" checked /> 📹 Video Calls</label>
+              </div>
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="studio-audio-rate">Audio Call Rate (Coins / min)</label>
+              <input id="studio-audio-rate" type="number" min="5" max="200" value="15" />
+            </div>
+            <div class="field">
+              <label for="studio-video-rate">Video Call Rate (Coins / min)</label>
+              <input id="studio-video-rate" type="number" min="10" max="300" value="30" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">Save Studio Settings</button>
+        </form>
+      </section>
+
+      <!-- LIVE ROOMS VIEW -->
+      <section id="view-live" class="view">
+        <header class="view-header">
+          <div>
+            <h2>🔴 Live Rooms</h2>
+            <p class="muted">Join active listener streams, chat live, and send gifts</p>
+          </div>
+          <div class="header-actions">
+            <button id="live-go-btn" class="btn btn-live btn-sm hidden">🔴 Go Live</button>
+          </div>
+        </header>
+        <div id="live-streams-grid" class="live-streams-grid"></div>
+        <div id="empty-live" class="empty-state hidden">
+          <div class="empty-icon">📡</div>
+          <h3>No listeners are live right now</h3>
+          <p class="muted">Check back soon or start a private 1-on-1 Audio/Video call from Listeners.</p>
+        </div>
+      </section>
+
+      <!-- CHATS VIEW -->
+      <section id="view-chats" class="view">
+        <div class="chat-layout">
+          <div class="chat-sidebar">
+            <div class="chat-sidebar-header">
+              <h2>Messages</h2>
+              <input id="chat-search" type="search" class="search-input" placeholder="Search conversations..." />
+            </div>
+            <div id="conversations-list" class="conversations-list"></div>
+          </div>
+
+          <div class="chat-pane">
+            <div id="chat-empty-state" class="chat-empty-state">
+              <div class="empty-icon">💬</div>
+              <h3>Select a conversation</h3>
+              <p class="muted">Message any listener before or after your call.</p>
+            </div>
+
+            <div id="chat-active-pane" class="chat-active-pane hidden">
+              <div class="chat-header">
+                <button id="chat-back-btn" class="icon-btn mobile-only" aria-label="Back">←</button>
+                <div class="chat-partner-info">
+                  <img id="chat-partner-avatar" src="" alt="" />
+                  <div>
+                    <strong id="chat-partner-name">Name</strong>
+                    <span id="chat-partner-meta" class="muted">Online</span>
+                  </div>
+                </div>
+                <div class="chat-header-actions" id="chat-call-actions">
+                  <button id="chat-audio-call-btn" class="btn btn-surface btn-sm">📞 Audio</button>
+                  <button id="chat-video-call-btn" class="btn btn-primary btn-sm">📹 Video</button>
+                  <button id="chat-safety-btn" class="icon-btn" title="Safety">⋯</button>
+                </div>
+              </div>
+
+              <div id="chat-messages" class="chat-messages"></div>
+              <div id="typing-indicator" class="typing-indicator hidden">
+                <span id="typing-name">Listener</span> is typing...
+              </div>
+
+              <form id="chat-form" class="chat-composer">
+                <input id="chat-input" type="text" placeholder="Type a friendly message..." autocomplete="off" maxlength="1000" />
+                <button type="submit" class="btn btn-primary">Send</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WALLET & COIN RECHARGE VIEW -->
+      <section id="view-wallet" class="view">
+        <header class="view-header">
+          <div>
+            <h2 id="wallet-view-title">Coins & Recharge</h2>
+            <p class="muted" id="wallet-view-sub">Top up coins for uninterrupted audio & video calls</p>
+          </div>
+        </header>
+
+        <div class="wallet-hero glass-card">
+          <div>
+            <div class="muted small" id="wallet-hero-label">Available Coin Balance</div>
+            <div class="wallet-hero-balance" id="wallet-hero-balance">🪙 500 Coins</div>
+          </div>
+          <div id="listener-payout-wrap" class="hidden">
+            <button id="request-payout-btn" class="btn btn-primary">Withdraw Earned Coins</button>
+          </div>
+        </div>
+
+        <div id="recharge-packs-section">
+          <h3 style="margin: 20px 0 12px;">Recharge Coin Packs</h3>
+          <div id="coin-packs-grid" class="coin-packs-grid"></div>
+        </div>
+
+        <div class="glass-card panel-box" style="margin-top: 22px;">
+          <h3>Transaction History</h3>
+          <div id="transactions-list" class="transactions-list"></div>
+        </div>
+      </section>
+
+      <!-- CALL HISTORY VIEW -->
+      <section id="view-history" class="view">
+        <header class="view-header">
+          <div>
+            <h2>Call History</h2>
+            <p class="muted">Your recent audio and video call sessions</p>
+          </div>
+        </header>
+        <div id="call-history-list" class="history-list"></div>
+      </section>
+
+      <!-- MY PROFILE VIEW -->
+      <section id="view-profile" class="view">
+        <header class="view-header">
+          <div>
+            <h2>My Profile</h2>
+            <p class="muted">Customize your bio, languages, and favorite topics</p>
+          </div>
+        </header>
+
+        <div class="profile-editor-grid">
+          <div class="glass-card panel-box" style="align-items:center;text-align:center;">
+            <img id="prof-avatar-preview" src="" alt="Avatar" class="profile-big-avatar" />
+            <strong id="prof-preview-name">Karthik</strong>
+            <span class="muted small" id="prof-preview-role">Male User</span>
+            <label class="upload-dropzone" style="width:100%;">
+              <input id="avatar-upload-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <span>＋ Upload New Photo</span>
+            </label>
+          </div>
+
+          <form id="profile-form" class="glass-card panel-box">
+            <div class="field-row">
+              <div class="field">
+                <label for="prof-name">Name</label>
+                <input id="prof-name" type="text" required />
+              </div>
+              <div class="field">
+                <label for="prof-age">Age</label>
+                <input id="prof-age" type="number" min="18" max="99" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="prof-city">City</label>
+              <input id="prof-city" type="text" />
+            </div>
+            <div class="field">
+              <label for="prof-bio">Bio</label>
+              <textarea id="prof-bio" rows="3" maxlength="400"></textarea>
+            </div>
+            <div class="field">
+              <label>Languages Spoken</label>
+              <div id="lang-picker" class="interest-picker"></div>
+            </div>
+            <div class="field">
+              <label>Topics</label>
+              <div id="topic-picker" class="interest-picker"></div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Profile</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: QUICK COIN RECHARGE -->
+  <div id="recharge-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="width:min(540px,100%)">
+      <div class="modal-header">
+        <h3>🪙 Recharge Coins</h3>
+        <button class="icon-btn modal-close" data-close="recharge-modal">✕</button>
+      </div>
+      <p class="muted small" id="recharge-modal-note">Choose a pack to instantly top up your wallet.</p>
+      <div id="modal-packs-grid" class="coin-packs-grid" style="margin-top:12px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: LIVE AUDIO / VIDEO CALL ROOM -->
+  <div id="call-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="call-room-card">
+      <div class="call-top-bar">
+        <div class="call-status-group">
+          <span id="call-type-pill" class="call-pill">📹 Video Call</span>
+          <span id="call-timer" class="call-timer">Ringing...</span>
+        </div>
+        <div class="call-coin-meter" id="call-coin-meter">
+          <span id="call-coins-left">🪙 500</span>
+          <span class="muted small" id="call-rate-badge">30/min</span>
+        </div>
+      </div>
+
+      <div class="call-stage" id="call-stage">
+        <!-- Animated remote listener visual / WebRTC remote video -->
+        <video id="remote-video" class="remote-video hidden" autoplay playsinline></video>
+        <canvas id="remote-canvas" class="remote-canvas hidden" width="640" height="420"></canvas>
+
+        <div id="audio-stage-visual" class="audio-stage-visual">
+          <div class="pulse-ring"></div>
+          <div class="pulse-ring delay"></div>
+          <img id="call-partner-avatar" src="" alt="Partner" />
+        </div>
+
+        <div class="call-partner-overlay">
+          <strong id="call-partner-name">Divya</strong>
+          <span id="call-partner-sub">Connecting...</span>
+        </div>
+
+        <video id="local-video" class="local-pip hidden" autoplay muted playsinline></video>
+        <div id="gift-float-banner" class="gift-float-banner hidden"></div>
+      </div>
+
+      <!-- Gift Tips (visible for Male Caller) -->
+      <div id="call-gift-bar" class="call-gift-bar">
+        <span class="small muted">Send Gift:</span>
+        <button type="button" class="gift-btn" data-gift="rose">🌹 10</button>
+        <button type="button" class="gift-btn" data-gift="coffee">☕ 25</button>
+        <button type="button" class="gift-btn" data-gift="heart">💖 50</button>
+        <button type="button" class="gift-btn" data-gift="crown">👑 100</button>
+      </div>
+
+      <div class="call-controls">
+        <button id="btn-call-mute" class="call-ctrl-btn" title="Mute / Unmute">🎤</button>
+        <button id="btn-call-cam" class="call-ctrl-btn" title="Camera On / Off">📷</button>
+        <button id="btn-call-end" class="call-ctrl-btn call-end-btn" title="End Call">✕ End Call</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INCOMING CALL (FOR FEMALE LISTENER) -->
+  <div id="incoming-call-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card incoming-card">
+      <div class="incoming-badge" id="incoming-call-type">📹 Incoming Video Call</div>
+      <img id="incoming-caller-avatar" src="" alt="Caller" class="incoming-avatar" />
+      <h2 id="incoming-caller-name" style="margin:8px 0 4px;">Karthik</h2>
+      <p class="muted small" id="incoming-caller-meta">Rate: 30 coins/min</p>
+      <div class="incoming-actions">
+        <button id="btn-decline-call" class="btn btn-danger">✕ Decline</button>
+        <button id="btn-accept-call" class="btn btn-like">📞 Accept</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: POST-CALL SUMMARY & RATING -->
+  <div id="call-summary-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="text-align:center;">
+      <h3>Call Ended</h3>
+      <p class="muted" id="summary-partner-line">Audio Call with Divya</p>
+      <div class="summary-stats">
+        <div><span class="muted small">Duration</span><strong id="summary-duration">00:45</strong></div>
+        <div><span class="muted small">Coins</span><strong id="summary-coins">🪙 15</strong></div>
+      </div>
+      <div id="summary-rating-box">
+        <p class="small muted">How was your conversation?</p>
+        <div class="star-row" id="star-rating-row">
+          <button type="button" class="star-btn" data-star="1">★</button>
+          <button type="button" class="star-btn" data-star="2">★</button>
+          <button type="button" class="star-btn" data-star="3">★</button>
+          <button type="button" class="star-btn" data-star="4">★</button>
+          <button type="button" class="star-btn" data-star="5">★</button>
+        </div>
+      </div>
+      <button id="summary-close-btn" class="btn btn-primary btn-full" style="margin-top:16px;">Done</button>
+    </div>
+  </div>
+
+  <!-- MODAL: LIVE STREAM BROADCAST / VIEWER ROOM -->
+  <div id="live-room-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="live-room-shell">
+      <div class="live-room-main">
+        <div class="call-top-bar">
+          <div class="call-status-group">
+            <span class="live-pill-badge">🔴 LIVE</span>
+            <span id="live-room-mode-pill" class="call-pill">📹 Video Live</span>
+            <span id="live-viewer-pill" class="call-pill">👁 0 watching</span>
+          </div>
+          <div class="call-status-group">
+            <span class="call-coin-meter" id="live-room-coins">🪙 500</span>
+            <button id="btn-leave-end-live" class="btn btn-danger btn-sm">Leave</button>
+          </div>
+        </div>
+
+        <div class="live-stage" id="live-stage">
+          <video id="live-remote-video" class="remote-video hidden" autoplay playsinline></video>
+          <video id="live-host-video" class="remote-video hidden" autoplay muted playsinline></video>
+          <canvas id="live-canvas" class="remote-canvas hidden" width="640" height="420"></canvas>
+
+          <div id="live-audio-visual" class="audio-stage-visual">
+            <div class="pulse-ring"></div>
+            <div class="pulse-ring delay"></div>
+            <img id="live-host-avatar" src="" alt="Host" />
+          </div>
+
+          <div class="call-partner-overlay">
+            <strong id="live-room-title">Live Stream</strong>
+            <span id="live-room-host-line">Host · Topic</span>
+          </div>
+
+          <div id="live-gift-banner" class="gift-float-banner hidden"></div>
+        </div>
+
+        <div class="live-bottom-controls">
+          <div id="live-host-controls" class="call-controls hidden">
+            <button id="btn-live-mute" class="call-ctrl-btn" title="Mute Mic">🎤</button>
+            <button id="btn-live-cam" class="call-ctrl-btn" title="Toggle Camera">📷</button>
+          </div>
+          <div id="live-viewer-actions" class="live-viewer-actions">
+            <div class="call-gift-bar">
+              <span class="small muted">Gift:</span>
+              <button type="button" class="gift-btn live-gift-btn" data-gift="rose">🌹 10</button>
+              <button type="button" class="gift-btn live-gift-btn" data-gift="coffee">☕ 25</button>
+              <button type="button" class="gift-btn live-gift-btn" data-gift="heart">💖 50</button>
+              <button type="button" class="gift-btn live-gift-btn" data-gift="crown">👑 100</button>
+            </div>
+            <button id="live-1on1-btn" class="btn btn-primary btn-sm">📞 1-on-1 Call</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="live-chat-panel">
+        <div class="live-chat-head">
+          <strong>Live Chat</strong>
+          <span class="small" style="color:var(--gold);" id="live-gifts-total">🎁 0 🪙</span>
+        </div>
+        <div id="live-comments-list" class="live-comments-list"></div>
+        <form id="live-comment-form" class="chat-composer">
+          <input id="live-comment-input" type="text" placeholder="Say something nice..." maxlength="300" autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm">Send</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SAFETY / REPORT -->
+  <div id="safety-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Safety & Block</h3>
+        <button class="icon-btn modal-close" data-close="safety-modal">✕</button>
+      </div>
+      <p class="muted">Report and block <strong id="safety-partner-name">this user</strong>?</p>
+      <div class="field" style="margin:12px 0;">
+        <label for="report-reason">Reason</label>
+        <select id="report-reason">
+          <option value="Inappropriate behavior">Inappropriate behavior</option>
+          <option value="Abusive language">Abusive language</option>
+          <option value="Spam or solicitation">Spam or solicitation</option>
+        </select>
+      </div>
+      <button id="btn-report-block" class="btn btn-danger btn-full">Report & Block</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
