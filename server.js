@@ -367,6 +367,17 @@ async function handleApi(req, res, urlObj) {
     }
 
     const id = `${role}_${crypto.randomUUID().slice(0, 8)}`;
+    const femalePool = [
+      '/avatars/divya.jpg',
+      '/avatars/priya.jpg',
+      '/avatars/aishwarya.jpg',
+      '/avatars/nandini.jpg',
+      '/avatars/maya.jpg'
+    ];
+    const defaultAvatar = role === 'listener'
+      ? femalePool[name.length % femalePool.length]
+      : '/avatars/karthik.jpg';
+
     const newUser = {
       id,
       email,
@@ -381,7 +392,7 @@ async function handleApi(req, res, urlObj) {
         : 'New here! Looking to connect with friendly listeners.',
       languages: Array.isArray(body.languages) && body.languages.length ? body.languages : ['Tamil', 'English'],
       topics: Array.isArray(body.topics) && body.topics.length ? body.topics : ['Friendship', 'Casual Chat'],
-      avatar: `/api/avatar/${encodeURIComponent(name + '-' + id)}/0?label=${encodeURIComponent(name)}`,
+      avatar: defaultAvatar,
       verified: true,
       isBot: false,
       coins: role === 'user' ? 100 : 0,
