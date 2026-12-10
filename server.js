@@ -1,0 +1,1169 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { URL } = require('url');
+
+const { ensureStore, saveStore, hashPassword, verifyPassword, sanitizeUser } = require('./lib/store');
+const { generateAvatarSvg } = require('./lib/avatars');
+const { generateListenerReply } = require('./lib/botResponder');
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const UPLOAD_DIR = path.join(PUBLIC_DIR, 'uploads');
+
+if (!fs.existsSync(UPLOAD_DIR)) {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+}
+
+const COIN_PACKS = [
+  { id: 'pack_100', coins: 100, priceInr: 49, tag: 'Starter' },
+  { id: 'pack_500', coins: 500, priceInr: 199, tag: 'Popular', bonus: '+50 Bonus' },
+  { id: 'pack_1500', coins: 1500, priceInr: 499, tag: 'Best Value', bonus: '+200 Bonus' },
+  { id: 'pack_3500', coins: 3500, priceInr: 999, tag: 'VIP', bonus: '+500 Bonus' }
+];
+
+const GIFT_ITEMS = {
+  rose: { name: 'Rose', emoji: '🌹', coins: 10 },
+  coffee: { name: 'Filter Coffee', emoji: '☕', coins: 25 },
+  heart: { name: 'Spark Heart', emoji: '💖', coins: 50 },
+  crown: { name: 'Crown', emoji: '👑', coins: 100 }
+};
+
+let db = ensureStore();
+const sessions = new Map(); // token -> userId
+const sseClients = new Map(); // userId -> Set<res>
+const callTimers = new Map(); // callId -> Interval
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp'
+};
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  });
+  res.end(body);
+}
+
+function emitEvent(userId, event, data) {
+  const clients = sseClients.get(userId);
+  if (!clients) return;
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of clients) {
+    try {
+      res.write(payload);
+    } catch {
+      clients.delete(res);
+    }
+  }
+}
+
+function emitBroadcast(event, data) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const clients of sseClients.values()) {
+    for (const res of clients) {
+      try {
+        res.write(payload);
+      } catch {
+        clients.delete(res);
+      }
+    }
+  }
+}
+
+function buildLiveSummary(stream) {
+  const host = db.users.find((u) => u.id === stream.hostId);
+  if (!host) return null;
+  const viewerCount = (stream.baseViewerOffset || 0) + (stream.viewers || []).length;
+  return {
+    id: stream.id,
+    hostId: stream.hostId,
+    host: sanitizeUser(host),
+    title: stream.title,
+    topic: stream.topic,
+    mode: stream.mode,
+    status: stream.status,
+    viewerCount,
+    totalGifts: stream.totalGifts || 0,
+    comments: (stream.comments || []).slice(-40),
+    startedAt: stream.startedAt
+  };
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = decodeURIComponent(part.slice(idx + 1).trim());
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function getAuthUser(req) {
+  const cookies = parseCookies(req);
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const token = bearer || cookies.frnd_session;
+  if (!token) return null;
+  const userId = sessions.get(token);
+  if (!userId) return null;
+  return db.users.find((u) => u.id === userId) || null;
+}
+
+function createSessionCookie(userId) {
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, userId);
+  return {
+    token,
+    cookie: `frnd_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800`
+  };
+}
+
+function readJsonBody(req, maxBytes = 3 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function isBlockedBetween(u1, u2) {
+  return (db.blocks || []).some(
+    (b) => (b.blockerId === u1 && b.blockedId === u2) || (b.blockerId === u2 && b.blockedId === u1)
+  );
+}
+
+function threadKeyFor(a, b) {
+  return [a, b].sort().join('__');
+}
+
+function clearCallTimer(callId) {
+  const timer = callTimers.get(callId);
+  if (timer) {
+    clearInterval(timer);
+    callTimers.delete(callId);
+  }
+}
+
+function endCallRecord(call, reason = 'ended') {
+  if (!call || call.status === 'ended' || call.status === 'declined') return call;
+  clearCallTimer(call.id);
+  call.status = reason === 'declined' ? 'declined' : 'ended';
+  call.endReason = reason;
+  call.endedAt = Date.now();
+  call.durationSec = call.connectedAt
+    ? Math.max(1, Math.round((call.endedAt - call.connectedAt) / 1000))
+    : 0;
+
+  const listener = db.users.find((u) => u.id === call.listenerId);
+  if (listener && listener.status === 'busy' && !listener.isBot) {
+    listener.status = 'online';
+  }
+  if (listener && call.connectedAt) {
+    listener.totalCalls = (listener.totalCalls || 0) + 1;
+  }
+
+  saveStore(db);
+  emitEvent(call.callerId, 'call_ended', { call, reason });
+  emitEvent(call.listenerId, 'call_ended', { call, reason });
+  return call;
+}
+
+function chargeCallMinute(call, caller, listener) {
+  const rate = call.ratePerMin;
+  if ((caller.coins || 0) < rate) {
+    return false;
+  }
+  caller.coins -= rate;
+  listener.earnedCoins = (listener.earnedCoins || 0) + rate;
+  call.coinsCharged = (call.coinsCharged || 0) + rate;
+
+  const callLabel = call.type === 'video' ? 'Video Call' : 'Audio Call';
+  db.transactions.push({
+    id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+    userId: caller.id,
+    type: 'call_spend',
+    amount: -rate,
+    label: `${callLabel} with ${listener.name} (1 min)`,
+    partnerId: listener.id,
+    callId: call.id,
+    createdAt: Date.now()
+  });
+  db.transactions.push({
+    id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+    userId: listener.id,
+    type: 'call_earn',
+    amount: rate,
+    label: `${callLabel} from ${caller.name} (1 min)`,
+    partnerId: caller.id,
+    callId: call.id,
+    createdAt: Date.now()
+  });
+  return true;
+}
+
+function activateCall(call) {
+  const caller = db.users.find((u) => u.id === call.callerId);
+  const listener = db.users.find((u) => u.id === call.listenerId);
+  if (!caller || !listener) return null;
+
+  if (!chargeCallMinute(call, caller, listener)) {
+    endCallRecord(call, 'insufficient_coins');
+    return null;
+  }
+
+  call.status = 'active';
+  call.connectedAt = Date.now();
+  if (!listener.isBot) {
+    listener.status = 'busy';
+  }
+  saveStore(db);
+
+  emitEvent(caller.id, 'call_accepted', {
+    call,
+    coins: caller.coins,
+    listener: sanitizeUser(listener)
+  });
+  emitEvent(listener.id, 'call_accepted', {
+    call,
+    earnedCoins: listener.earnedCoins,
+    caller: sanitizeUser(caller)
+  });
+
+  // Deduct next minute every 60 seconds automatically
+  clearCallTimer(call.id);
+  const timer = setInterval(() => {
+    const liveCall = db.calls.find((c) => c.id === call.id);
+    if (!liveCall || liveCall.status !== 'active') {
+      clearCallTimer(call.id);
+      return;
+    }
+    const cUser = db.users.find((u) => u.id === liveCall.callerId);
+    const lUser = db.users.find((u) => u.id === liveCall.listenerId);
+    if (!cUser || !lUser || !chargeCallMinute(liveCall, cUser, lUser)) {
+      endCallRecord(liveCall, 'insufficient_coins');
+      return;
+    }
+    saveStore(db);
+    emitEvent(cUser.id, 'wallet_update', {
+      coins: cUser.coins,
+      callId: liveCall.id,
+      coinsCharged: liveCall.coinsCharged
+    });
+    emitEvent(lUser.id, 'wallet_update', {
+      earnedCoins: lUser.earnedCoins,
+      callId: liveCall.id
+    });
+  }, 60000);
+  callTimers.set(call.id, timer);
+  return call;
+}
+
+function serveStatic(reqPath, res) {
+  const safePath = reqPath === '/' ? '/index.html' : reqPath;
+  const resolved = path.normalize(path.join(PUBLIC_DIR, safePath));
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  fs.readFile(resolved, (err, content) => {
+    if (err) {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.end(content);
+  });
+}
+
+async function handleApi(req, res, urlObj) {
+  const pathname = urlObj.pathname;
+  const method = req.method;
+
+  if (method === 'GET' && pathname.startsWith('/api/avatar/')) {
+    const parts = pathname.replace('/api/avatar/', '').split('/');
+    const seed = decodeURIComponent(parts[0] || 'frnd');
+    const slide = Number(parts[1] || 0);
+    const label = urlObj.searchParams.get('label') || '';
+    const svg = generateAvatarSvg(seed, slide, label);
+    res.writeHead(200, {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=86400'
+    });
+    res.end(svg);
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/health') {
+    return sendJson(res, 200, { ok: true, app: 'FrndConnect', users: db.users.length });
+  }
+
+  // Auth: Demo Login (Male User or Female Listener)
+  if (method === 'POST' && pathname === '/api/auth/demo') {
+    const body = await readJsonBody(req);
+    const targetRole = body.role === 'listener' ? 'listener' : 'user';
+    const targetId = targetRole === 'listener' ? 'listener_divya' : 'user_karthik';
+    const user = db.users.find((u) => u.id === targetId);
+    if (!user) return sendJson(res, 404, { error: 'Demo account unavailable' });
+    const { cookie, token } = createSessionCookie(user.id);
+    return sendJson(res, 200, { user: sanitizeUser(user, true), token }, { 'Set-Cookie': cookie });
+  }
+
+  // Auth: Register
+  if (method === 'POST' && pathname === '/api/auth/register') {
+    const body = await readJsonBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const name = String(body.name || '').trim();
+    const age = Number(body.age || 23);
+    const role = body.role === 'listener' ? 'listener' : 'user';
+    const gender = role === 'listener' ? 'female' : 'male';
+    const city = String(body.city || 'Chennai').trim();
+
+    if (!email || !email.includes('@')) return sendJson(res, 400, { error: 'Valid email is required' });
+    if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
+    if (!name) return sendJson(res, 400, { error: 'Name is required' });
+    if (age < 18 || age > 99) return sendJson(res, 400, { error: 'Age must be between 18 and 99' });
+    if (db.users.some((u) => u.email.toLowerCase() === email)) {
+      return sendJson(res, 409, { error: 'Email already registered' });
+    }
+
+    const id = `${role}_${crypto.randomUUID().slice(0, 8)}`;
+    const newUser = {
+      id,
+      email,
+      passwordHash: hashPassword(password),
+      name,
+      age,
+      role,
+      gender,
+      city,
+      bio: role === 'listener'
+        ? 'Friendly listener ready for warm audio and video conversations!'
+        : 'New here! Looking to connect with friendly listeners.',
+      languages: Array.isArray(body.languages) && body.languages.length ? body.languages : ['Tamil', 'English'],
+      topics: Array.isArray(body.topics) && body.topics.length ? body.topics : ['Friendship', 'Casual Chat'],
+      avatar: `/api/avatar/${encodeURIComponent(name + '-' + id)}/0?label=${encodeURIComponent(name)}`,
+      verified: true,
+      isBot: false,
+      coins: role === 'user' ? 100 : 0,
+      earnedCoins: 0,
+      favorites: [],
+      createdAt: Date.now()
+    };
+
+    if (role === 'listener') {
+      newUser.status = 'online';
+      newUser.audioEnabled = true;
+      newUser.videoEnabled = true;
+      newUser.audioRate = Math.max(5, Math.min(100, Number(body.audioRate || 15)));
+      newUser.videoRate = Math.max(10, Math.min(200, Number(body.videoRate || 30)));
+      newUser.rating = 5.0;
+      newUser.ratingCount = 0;
+      newUser.totalCalls = 0;
+    } else {
+      db.transactions.push({
+        id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+        userId: id,
+        type: 'recharge',
+        amount: 100,
+        priceInr: 0,
+        label: 'Welcome Bonus (100 Free Coins)',
+        createdAt: Date.now()
+      });
+    }
+
+    db.users.push(newUser);
+    saveStore(db);
+
+    const { cookie, token } = createSessionCookie(newUser.id);
+    return sendJson(res, 201, { user: sanitizeUser(newUser, true), token }, { 'Set-Cookie': cookie });
+  }
+
+  // Auth: Login
+  if (method === 'POST' && pathname === '/api/auth/login') {
+    const body = await readJsonBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return sendJson(res, 401, { error: 'Invalid email or password' });
+    }
+    const { cookie, token } = createSessionCookie(user.id);
+    return sendJson(res, 200, { user: sanitizeUser(user, true), token }, { 'Set-Cookie': cookie });
+  }
+
+  // Auth: Logout
+  if (method === 'POST' && pathname === '/api/auth/logout') {
+    const cookies = parseCookies(req);
+    if (cookies.frnd_session) sessions.delete(cookies.frnd_session);
+    return sendJson(
+      res,
+      200,
+      { ok: true },
+      { 'Set-Cookie': 'frnd_session=; HttpOnly; Path=/; Max-Age=0' }
+    );
+  }
+
+  const me = getAuthUser(req);
+  if (!me) {
+    return sendJson(res, 401, { error: 'Authentication required' });
+  }
+
+  // Real-time SSE Stream
+  if (method === 'GET' && pathname === '/api/events') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive'
+    });
+    res.write(`event: connected\ndata: ${JSON.stringify({ userId: me.id })}\n\n`);
+    if (!sseClients.has(me.id)) sseClients.set(me.id, new Set());
+    sseClients.get(me.id).add(res);
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': heartbeat\n\n');
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 25000);
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      const set = sseClients.get(me.id);
+      if (set) set.delete(res);
+    });
+    return;
+  }
+
+  // Current Profile
+  if (method === 'GET' && pathname === '/api/me') {
+    return sendJson(res, 200, { user: sanitizeUser(me, true) });
+  }
+
+  if (method === 'PUT' && pathname === '/api/me') {
+    const body = await readJsonBody(req);
+    if (body.name !== undefined) me.name = String(body.name).trim().slice(0, 40) || me.name;
+    if (body.age !== undefined) {
+      const age = Number(body.age);
+      if (age >= 18 && age <= 99) me.age = age;
+    }
+    if (body.city !== undefined) me.city = String(body.city).trim().slice(0, 60);
+    if (body.bio !== undefined) me.bio = String(body.bio).trim().slice(0, 400);
+    if (Array.isArray(body.languages)) {
+      me.languages = body.languages.map((s) => String(s).trim()).filter(Boolean).slice(0, 6);
+    }
+    if (Array.isArray(body.topics)) {
+      me.topics = body.topics.map((s) => String(s).trim()).filter(Boolean).slice(0, 8);
+    }
+    if (me.role === 'listener') {
+      if (['online', 'busy', 'offline'].includes(body.status)) me.status = body.status;
+      if (body.audioEnabled !== undefined) me.audioEnabled = Boolean(body.audioEnabled);
+      if (body.videoEnabled !== undefined) me.videoEnabled = Boolean(body.videoEnabled);
+      if (body.audioRate !== undefined) me.audioRate = Math.max(5, Math.min(200, Number(body.audioRate)));
+      if (body.videoRate !== undefined) me.videoRate = Math.max(10, Math.min(300, Number(body.videoRate)));
+    }
+    saveStore(db);
+    return sendJson(res, 200, { user: sanitizeUser(me, true) });
+  }
+
+  if (method === 'POST' && pathname === '/api/me/avatar') {
+    const body = await readJsonBody(req, 3 * 1024 * 1024);
+    const dataUrl = String(body.dataUrl || '');
+    const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return sendJson(res, 400, { error: 'Use PNG, JPEG, or WebP under 2 MB.' });
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length > 2 * 1024 * 1024) return sendJson(res, 400, { error: 'Image must be smaller than 2 MB' });
+    const filename = `${me.id}_${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    fs.writeFileSync(path.join(UPLOAD_DIR, filename), buf);
+    me.avatar = `/uploads/${filename}`;
+    saveStore(db);
+    return sendJson(res, 201, { avatar: me.avatar });
+  }
+
+  // Listeners Directory
+  if (method === 'GET' && pathname === '/api/listeners') {
+    const lang = (urlObj.searchParams.get('language') || '').trim().toLowerCase();
+    const topic = (urlObj.searchParams.get('topic') || '').trim().toLowerCase();
+    const status = (urlObj.searchParams.get('status') || '').trim().toLowerCase();
+    const callType = (urlObj.searchParams.get('callType') || '').trim().toLowerCase();
+    const search = (urlObj.searchParams.get('search') || '').trim().toLowerCase();
+    const favOnly = urlObj.searchParams.get('favorites') === '1';
+    const favSet = new Set(me.favorites || []);
+
+    const statusRank = { online: 0, busy: 1, offline: 2 };
+    const listeners = db.users
+      .filter((u) => u.role === 'listener' && u.id !== me.id && !isBlockedBetween(me.id, u.id))
+      .filter((u) => !status || u.status === status)
+      .filter((u) => !lang || (u.languages || []).some((l) => l.toLowerCase() === lang))
+      .filter((u) => !topic || (u.topics || []).some((t) => t.toLowerCase().includes(topic)))
+      .filter((u) => {
+        if (callType === 'audio') return u.audioEnabled !== false;
+        if (callType === 'video') return u.videoEnabled !== false;
+        return true;
+      })
+      .filter((u) => {
+        if (!search) return true;
+        return (
+          u.name.toLowerCase().includes(search) ||
+          (u.bio || '').toLowerCase().includes(search) ||
+          (u.city || '').toLowerCase().includes(search) ||
+          (u.topics || []).some((t) => t.toLowerCase().includes(search))
+        );
+      })
+      .filter((u) => !favOnly || favSet.has(u.id))
+      .map((u) => ({ ...sanitizeUser(u), isFavorite: favSet.has(u.id) }))
+      .sort((a, b) => {
+        const diff = (statusRank[a.status] ?? 2) - (statusRank[b.status] ?? 2);
+        return diff !== 0 ? diff : (b.rating || 0) - (a.rating || 0);
+      });
+
+    return sendJson(res, 200, { listeners });
+  }
+
+  const favMatch = pathname.match(/^\/api\/listeners\/([^/]+)\/favorite$/);
+  if (favMatch && method === 'POST') {
+    const lid = favMatch[1];
+    const target = db.users.find((u) => u.id === lid && u.role === 'listener');
+    if (!target) return sendJson(res, 404, { error: 'Listener not found' });
+    const favs = new Set(me.favorites || []);
+    let isFavorite = false;
+    if (favs.has(lid)) {
+      favs.delete(lid);
+    } else {
+      favs.add(lid);
+      isFavorite = true;
+    }
+    me.favorites = Array.from(favs);
+    saveStore(db);
+    return sendJson(res, 200, { isFavorite, favorites: me.favorites });
+  }
+
+  // Wallet & Coin Recharge
+  if (method === 'GET' && pathname === '/api/wallet') {
+    const txs = db.transactions
+      .filter((t) => t.userId === me.id)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 40);
+    return sendJson(res, 200, {
+      coins: me.coins || 0,
+      earnedCoins: me.earnedCoins || 0,
+      packs: COIN_PACKS,
+      transactions: txs
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/wallet/recharge') {
+    const body = await readJsonBody(req);
+    const pack = COIN_PACKS.find((p) => p.id === body.packId);
+    if (!pack) return sendJson(res, 400, { error: 'Invalid coin pack selected' });
+
+    const bonusNum = pack.bonus ? Number(String(pack.bonus).replace(/\D/g, '')) : 0;
+    const totalAdded = pack.coins + bonusNum;
+    me.coins = (me.coins || 0) + totalAdded;
+
+    const tx = {
+      id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+      userId: me.id,
+      type: 'recharge',
+      amount: totalAdded,
+      priceInr: pack.priceInr,
+      label: `Recharged ${pack.coins} Coins${bonusNum ? ` (+${bonusNum} Bonus)` : ''} · ₹${pack.priceInr}`,
+      createdAt: Date.now()
+    };
+    db.transactions.push(tx);
+    saveStore(db);
+    return sendJson(res, 200, { coins: me.coins, transaction: tx });
+  }
+
+  if (method === 'POST' && pathname === '/api/wallet/payout') {
+    if (me.role !== 'listener') return sendJson(res, 403, { error: 'Only listeners can request payouts' });
+    const body = await readJsonBody(req);
+    const amount = Number(body.coins || me.earnedCoins || 0);
+    if (amount < 100 || amount > (me.earnedCoins || 0)) {
+      return sendJson(res, 400, { error: 'Minimum payout is 100 earned coins and cannot exceed balance' });
+    }
+    me.earnedCoins -= amount;
+    const tx = {
+      id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+      userId: me.id,
+      type: 'payout',
+      amount: -amount,
+      label: `Payout Requested (${amount} Coins → ₹${Math.round(amount * 0.8)})`,
+      createdAt: Date.now()
+    };
+    db.transactions.push(tx);
+    saveStore(db);
+    return sendJson(res, 200, { earnedCoins: me.earnedCoins, transaction: tx });
+  }
+
+  // Calls: Start Audio / Video Call
+  if (method === 'POST' && pathname === '/api/calls/start') {
+    const body = await readJsonBody(req);
+    const listenerId = String(body.listenerId || '');
+    const type = body.type === 'video' ? 'video' : 'audio';
+
+    const listener = db.users.find((u) => u.id === listenerId && u.role === 'listener');
+    if (!listener) return sendJson(res, 404, { error: 'Listener not found' });
+    if (listener.id === me.id) return sendJson(res, 400, { error: 'Cannot call yourself' });
+    if (isBlockedBetween(me.id, listener.id)) return sendJson(res, 403, { error: 'User unavailable' });
+    if (listener.status !== 'online') {
+      return sendJson(res, 409, { error: `${listener.name} is currently ${listener.status}` });
+    }
+    if (type === 'video' && listener.videoEnabled === false) {
+      return sendJson(res, 400, { error: `${listener.name} accepts audio calls only right now` });
+    }
+
+    const rate = type === 'video' ? (listener.videoRate || 30) : (listener.audioRate || 15);
+    if ((me.coins || 0) < rate) {
+      return sendJson(res, 402, {
+        error: `Insufficient coins! You need at least ${rate} coins/min for a ${type} call.`,
+        requiredCoins: rate,
+        currentCoins: me.coins || 0
+      });
+    }
+
+    const call = {
+      id: `call_${crypto.randomUUID().slice(0, 8)}`,
+      callerId: me.id,
+      listenerId: listener.id,
+      type,
+      status: 'ringing',
+      ratePerMin: rate,
+      startedAt: Date.now(),
+      connectedAt: null,
+      endedAt: null,
+      durationSec: 0,
+      coinsCharged: 0,
+      ratingGiven: null
+    };
+    db.calls.push(call);
+    saveStore(db);
+
+    if (listener.isBot) {
+      // Simulate realistic 1.2s ring before bot listener picks up
+      setTimeout(() => {
+        const live = db.calls.find((c) => c.id === call.id);
+        if (live && live.status === 'ringing') {
+          activateCall(live);
+        }
+      }, 1200);
+    } else {
+      emitEvent(listener.id, 'incoming_call', {
+        call,
+        caller: sanitizeUser(me)
+      });
+    }
+
+    return sendJson(res, 201, { call, listener: sanitizeUser(listener) });
+  }
+
+  // Calls: History
+  if (method === 'GET' && pathname === '/api/calls/history') {
+    const history = db.calls
+      .filter((c) => c.callerId === me.id || c.listenerId === me.id)
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, 40)
+      .map((c) => {
+        const partnerId = c.callerId === me.id ? c.listenerId : c.callerId;
+        const partner = db.users.find((u) => u.id === partnerId);
+        return {
+          ...c,
+          direction: c.callerId === me.id ? 'outgoing' : 'incoming',
+          partner: partner ? sanitizeUser(partner) : null
+        };
+      });
+    return sendJson(res, 200, { calls: history });
+  }
+
+  // Call Sub-actions: accept, decline, end, tip, signal, rate
+  const callActionMatch = pathname.match(/^\/api\/calls\/([^/]+)\/(accept|decline|end|tip|signal|rate)$/);
+  if (callActionMatch && method === 'POST') {
+    const callId = callActionMatch[1];
+    const action = callActionMatch[2];
+    const call = db.calls.find((c) => c.id === callId);
+    if (!call || (call.callerId !== me.id && call.listenerId !== me.id)) {
+      return sendJson(res, 404, { error: 'Call not found' });
+    }
+
+    if (action === 'accept') {
+      if (call.listenerId !== me.id) return sendJson(res, 403, { error: 'Only listener can accept' });
+      if (call.status !== 'ringing') return sendJson(res, 400, { error: 'Call is no longer ringing' });
+      const active = activateCall(call);
+      if (!active) return sendJson(res, 402, { error: 'Caller has insufficient coins' });
+      return sendJson(res, 200, { call: active });
+    }
+
+    if (action === 'decline') {
+      if (call.status !== 'ringing') return sendJson(res, 400, { error: 'Call cannot be declined now' });
+      const ended = endCallRecord(call, 'declined');
+      return sendJson(res, 200, { call: ended });
+    }
+
+    if (action === 'end') {
+      const ended = endCallRecord(call, 'ended');
+      return sendJson(res, 200, { call: ended, coins: me.coins, earnedCoins: me.earnedCoins });
+    }
+
+    if (action === 'tip') {
+      const body = await readJsonBody(req);
+      const gift = GIFT_ITEMS[body.giftId];
+      if (!gift) return sendJson(res, 400, { error: 'Invalid gift' });
+      const caller = db.users.find((u) => u.id === call.callerId);
+      const listener = db.users.find((u) => u.id === call.listenerId);
+      if (!caller || !listener || caller.id !== me.id) {
+        return sendJson(res, 403, { error: 'Only caller can send gift tips' });
+      }
+      if ((caller.coins || 0) < gift.coins) {
+        return sendJson(res, 402, { error: `Need ${gift.coins} coins to send ${gift.name}` });
+      }
+      caller.coins -= gift.coins;
+      listener.earnedCoins = (listener.earnedCoins || 0) + gift.coins;
+      call.coinsCharged = (call.coinsCharged || 0) + gift.coins;
+      db.transactions.push({
+        id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+        userId: caller.id,
+        type: 'gift_tip',
+        amount: -gift.coins,
+        label: `Sent ${gift.emoji} ${gift.name} to ${listener.name}`,
+        partnerId: listener.id,
+        callId: call.id,
+        createdAt: Date.now()
+      });
+      db.transactions.push({
+        id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+        userId: listener.id,
+        type: 'gift_earn',
+        amount: gift.coins,
+        label: `Received ${gift.emoji} ${gift.name} from ${caller.name}`,
+        partnerId: caller.id,
+        callId: call.id,
+        createdAt: Date.now()
+      });
+      saveStore(db);
+      emitEvent(caller.id, 'call_gift', { callId: call.id, gift, coins: caller.coins, fromName: caller.name });
+      emitEvent(listener.id, 'call_gift', { callId: call.id, gift, earnedCoins: listener.earnedCoins, fromName: caller.name });
+      return sendJson(res, 200, { coins: caller.coins, gift });
+    }
+
+    if (action === 'signal') {
+      const body = await readJsonBody(req);
+      const targetId = call.callerId === me.id ? call.listenerId : call.callerId;
+      emitEvent(targetId, 'webrtc_signal', {
+        callId: call.id,
+        fromId: me.id,
+        signalType: body.signalType,
+        payload: body.payload
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (action === 'rate') {
+      const body = await readJsonBody(req);
+      const stars = Math.max(1, Math.min(5, Number(body.rating || 5)));
+      call.ratingGiven = stars;
+      const listener = db.users.find((u) => u.id === call.listenerId);
+      if (listener) {
+        const count = listener.ratingCount || 0;
+        const avg = listener.rating || 5;
+        listener.ratingCount = count + 1;
+        listener.rating = Number(((avg * count + stars) / (count + 1)).toFixed(2));
+      }
+      saveStore(db);
+      return sendJson(res, 200, { ok: true, rating: listener?.rating });
+    }
+  }
+
+  // Chats List
+  if (method === 'GET' && pathname === '/api/chats') {
+    const partnerIds = new Set();
+    for (const m of db.messages) {
+      if (m.senderId === me.id) partnerIds.add(m.receiverId);
+      if (m.receiverId === me.id) partnerIds.add(m.senderId);
+    }
+
+    const threads = Array.from(partnerIds)
+      .filter((pid) => !isBlockedBetween(me.id, pid))
+      .map((pid) => {
+        const partner = db.users.find((u) => u.id === pid);
+        if (!partner) return null;
+        const tk = threadKeyFor(me.id, pid);
+        const msgs = db.messages
+          .filter((m) => m.threadKey === tk)
+          .sort((a, b) => a.createdAt - b.createdAt);
+        const lastMessage = msgs[msgs.length - 1] || null;
+        const unreadCount = msgs.filter(
+          (m) => m.senderId === pid && !(m.readBy || []).includes(me.id)
+        ).length;
+        return {
+          partner: sanitizeUser(partner),
+          lastMessage,
+          unreadCount
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.lastMessage?.createdAt || 0) - (a.lastMessage?.createdAt || 0));
+
+    return sendJson(res, 200, { chats: threads });
+  }
+
+  // Chat Messages with a Partner
+  const chatMsgMatch = pathname.match(/^\/api\/chats\/([^/]+)\/messages$/);
+  if (chatMsgMatch) {
+    const partnerId = chatMsgMatch[1];
+    const partner = db.users.find((u) => u.id === partnerId);
+    if (!partner) return sendJson(res, 404, { error: 'User not found' });
+    if (isBlockedBetween(me.id, partnerId)) return sendJson(res, 403, { error: 'User blocked' });
+
+    const tk = threadKeyFor(me.id, partnerId);
+
+    if (method === 'GET') {
+      let dirty = false;
+      const messages = db.messages
+        .filter((m) => m.threadKey === tk)
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((m) => {
+          if (m.senderId !== me.id && !(m.readBy || []).includes(me.id)) {
+            m.readBy = [...(m.readBy || []), me.id];
+            dirty = true;
+          }
+          return m;
+        });
+      if (dirty) saveStore(db);
+      return sendJson(res, 200, { messages, partner: sanitizeUser(partner) });
+    }
+
+    if (method === 'POST') {
+      const body = await readJsonBody(req);
+      const text = String(body.text || '').trim().slice(0, 1000);
+      if (!text) return sendJson(res, 400, { error: 'Message cannot be empty' });
+
+      const message = {
+        id: `msg_${crypto.randomUUID().slice(0, 8)}`,
+        threadKey: tk,
+        senderId: me.id,
+        receiverId: partnerId,
+        text,
+        createdAt: Date.now(),
+        readBy: [me.id]
+      };
+      db.messages.push(message);
+      saveStore(db);
+      emitEvent(partnerId, 'chat_message', { partnerId: me.id, message });
+
+      if (partner.isBot) {
+        emitEvent(me.id, 'typing', { partnerId: partner.id, typing: true });
+        setTimeout(() => {
+          const replyText = generateListenerReply(partner, text, me);
+          const reply = {
+            id: `msg_${crypto.randomUUID().slice(0, 8)}`,
+            threadKey: tk,
+            senderId: partner.id,
+            receiverId: me.id,
+            text: replyText,
+            createdAt: Date.now(),
+            readBy: [partner.id]
+          };
+          db.messages.push(reply);
+          saveStore(db);
+          emitEvent(me.id, 'typing', { partnerId: partner.id, typing: false });
+          emitEvent(me.id, 'chat_message', { partnerId: partner.id, message: reply });
+        }, 850 + Math.floor(Math.random() * 700));
+      }
+
+      return sendJson(res, 201, { message });
+    }
+  }
+
+  // Live Streams (Go Live & Watch Live)
+  if (method === 'GET' && pathname === '/api/live') {
+    const streams = (db.liveStreams || [])
+      .filter((s) => s.status === 'live' && !isBlockedBetween(me.id, s.hostId))
+      .map(buildLiveSummary)
+      .filter(Boolean)
+      .sort((a, b) => b.startedAt - a.startedAt);
+    return sendJson(res, 200, { streams });
+  }
+
+  if (method === 'POST' && pathname === '/api/live/start') {
+    if (me.role !== 'listener') {
+      return sendJson(res, 403, { error: 'Only listeners can go live' });
+    }
+    const body = await readJsonBody(req);
+    const title = String(body.title || '').trim().slice(0, 90) || `${me.name}'s Live Room`;
+    const topic = String(body.topic || (me.topics && me.topics[0]) || 'Friendship').slice(0, 40);
+    const mode = body.mode === 'audio' ? 'audio' : 'video';
+
+    // End any previous active stream by this host
+    for (const s of db.liveStreams || []) {
+      if (s.hostId === me.id && s.status === 'live') {
+        s.status = 'ended';
+        s.endedAt = Date.now();
+        emitBroadcast('live_ended', { streamId: s.id });
+      }
+    }
+
+    const stream = {
+      id: `live_${crypto.randomUUID().slice(0, 8)}`,
+      hostId: me.id,
+      title,
+      topic,
+      mode,
+      status: 'live',
+      viewers: [],
+      baseViewerOffset: 0,
+      totalGifts: 0,
+      comments: [
+        {
+          id: `lc_${crypto.randomUUID().slice(0, 8)}`,
+          userId: me.id,
+          name: me.name,
+          role: 'listener',
+          text: `Hey everyone! I just went live — say hi in the chat 😊`,
+          createdAt: Date.now()
+        }
+      ],
+      startedAt: Date.now()
+    };
+    if (!Array.isArray(db.liveStreams)) db.liveStreams = [];
+    db.liveStreams.push(stream);
+    me.status = 'online';
+    saveStore(db);
+
+    const summary = buildLiveSummary(stream);
+    emitBroadcast('live_started', { stream: summary });
+    return sendJson(res, 201, { stream: summary });
+  }
+
+  const liveActionMatch = pathname.match(/^\/api\/live\/([^/]+)\/(end|join|leave|comment|gift|signal)$/);
+  if (liveActionMatch && method === 'POST') {
+    const streamId = liveActionMatch[1];
+    const action = liveActionMatch[2];
+    const stream = (db.liveStreams || []).find((s) => s.id === streamId);
+    if (!stream) return sendJson(res, 404, { error: 'Live stream not found' });
+
+    if (action === 'end') {
+      if (stream.hostId !== me.id) return sendJson(res, 403, { error: 'Only host can end stream' });
+      stream.status = 'ended';
+      stream.endedAt = Date.now();
+      saveStore(db);
+      emitBroadcast('live_ended', { streamId: stream.id });
+      return sendJson(res, 200, { ok: true, totalGifts: stream.totalGifts || 0 });
+    }
+
+    if (stream.status !== 'live') {
+      return sendJson(res, 410, { error: 'This live stream has ended' });
+    }
+
+    if (action === 'join') {
+      if (stream.hostId !== me.id && !stream.viewers.includes(me.id)) {
+        stream.viewers.push(me.id);
+        saveStore(db);
+      }
+      const summary = buildLiveSummary(stream);
+      emitBroadcast('live_viewer_count', { streamId: stream.id, viewerCount: summary.viewerCount });
+      if (stream.hostId !== me.id) {
+        emitEvent(stream.hostId, 'live_viewer_joined', { streamId: stream.id, viewerId: me.id, viewerName: me.name });
+      }
+      return sendJson(res, 200, { stream: summary });
+    }
+
+    if (action === 'leave') {
+      stream.viewers = (stream.viewers || []).filter((id) => id !== me.id);
+      saveStore(db);
+      const summary = buildLiveSummary(stream);
+      emitBroadcast('live_viewer_count', { streamId: stream.id, viewerCount: summary.viewerCount });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (action === 'comment') {
+      const body = await readJsonBody(req);
+      const text = String(body.text || '').trim().slice(0, 300);
+      if (!text) return sendJson(res, 400, { error: 'Comment cannot be empty' });
+      const comment = {
+        id: `lc_${crypto.randomUUID().slice(0, 8)}`,
+        userId: me.id,
+        name: me.name,
+        role: me.role,
+        text,
+        createdAt: Date.now()
+      };
+      stream.comments.push(comment);
+      if (stream.comments.length > 80) stream.comments = stream.comments.slice(-80);
+      saveStore(db);
+      emitBroadcast('live_comment', { streamId: stream.id, comment });
+
+      const host = db.users.find((u) => u.id === stream.hostId);
+      if (host && host.isBot && me.id !== host.id) {
+        setTimeout(() => {
+          if (stream.status !== 'live') return;
+          const reply = {
+            id: `lc_${crypto.randomUUID().slice(0, 8)}`,
+            userId: host.id,
+            name: host.name,
+            role: 'listener',
+            text: `Thanks for joining, ${me.name}! 😊 Glad you're here on the live stream!`,
+            createdAt: Date.now()
+          };
+          stream.comments.push(reply);
+          saveStore(db);
+          emitBroadcast('live_comment', { streamId: stream.id, comment: reply });
+        }, 1000);
+      }
+      return sendJson(res, 201, { comment });
+    }
+
+    if (action === 'gift') {
+      const body = await readJsonBody(req);
+      const gift = GIFT_ITEMS[body.giftId];
+      if (!gift) return sendJson(res, 400, { error: 'Invalid gift' });
+      const host = db.users.find((u) => u.id === stream.hostId);
+      if (!host) return sendJson(res, 404, { error: 'Host not found' });
+      if (me.id === host.id) return sendJson(res, 400, { error: 'Cannot gift your own stream' });
+      if ((me.coins || 0) < gift.coins) {
+        return sendJson(res, 402, { error: `Need ${gift.coins} coins to send ${gift.name}` });
+      }
+      me.coins -= gift.coins;
+      host.earnedCoins = (host.earnedCoins || 0) + gift.coins;
+      stream.totalGifts = (stream.totalGifts || 0) + gift.coins;
+
+      const comment = {
+        id: `lc_${crypto.randomUUID().slice(0, 8)}`,
+        userId: me.id,
+        name: me.name,
+        role: 'gift',
+        text: `sent ${gift.emoji} ${gift.name} (${gift.coins} 🪙)!`,
+        createdAt: Date.now()
+      };
+      stream.comments.push(comment);
+
+      db.transactions.push({
+        id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+        userId: me.id,
+        type: 'gift_tip',
+        amount: -gift.coins,
+        label: `Live Gift ${gift.emoji} ${gift.name} to ${host.name}`,
+        partnerId: host.id,
+        createdAt: Date.now()
+      });
+      db.transactions.push({
+        id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+        userId: host.id,
+        type: 'gift_earn',
+        amount: gift.coins,
+        label: `Live Gift ${gift.emoji} ${gift.name} from ${me.name}`,
+        partnerId: me.id,
+        createdAt: Date.now()
+      });
+      saveStore(db);
+
+      emitBroadcast('live_gift', {
+        streamId: stream.id,
+        fromName: me.name,
+        gift,
+        totalGifts: stream.totalGifts,
+        comment
+      });
+      emitEvent(host.id, 'wallet_update', { earnedCoins: host.earnedCoins });
+      return sendJson(res, 200, { coins: me.coins, gift, totalGifts: stream.totalGifts });
+    }
+
+    if (action === 'signal') {
+      const body = await readJsonBody(req);
+      const targetId = String(body.targetUserId || '');
+      if (!targetId) return sendJson(res, 400, { error: 'targetUserId required' });
+      emitEvent(targetId, 'live_webrtc_signal', {
+        streamId: stream.id,
+        fromId: me.id,
+        signalType: body.signalType,
+        payload: body.payload
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // Safety: Report & Block
+  if (method === 'POST' && pathname === '/api/safety/report') {
+    const body = await readJsonBody(req);
+    const targetId = String(body.targetId || '');
+    const reason = String(body.reason || 'Inappropriate behavior').slice(0, 200);
+    if (!targetId || targetId === me.id) return sendJson(res, 400, { error: 'Invalid target' });
+
+    db.reports.push({
+      id: `rep_${crypto.randomUUID().slice(0, 8)}`,
+      reporterId: me.id,
+      targetId,
+      reason,
+      createdAt: Date.now()
+    });
+    if (!isBlockedBetween(me.id, targetId)) {
+      db.blocks.push({ blockerId: me.id, blockedId: targetId, createdAt: Date.now() });
+    }
+    saveStore(db);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  return sendJson(res, 404, { error: 'API route not found' });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (urlObj.pathname.startsWith('/api/')) {
+      await handleApi(req, res, urlObj);
+      return;
+    }
+    serveStatic(urlObj.pathname, res);
+  } catch (err) {
+    console.error('Server error:', err);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+    }
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`FrndConnect running at http://${HOST}:${PORT}`);
+  });
+}
+
+module.exports = { server, COIN_PACKS, GIFT_ITEMS };

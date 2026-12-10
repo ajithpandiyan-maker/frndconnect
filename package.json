@@ -1,0 +1,13 @@
+{
+  "name": "frndconnect-app",
+  "version": "1.0.0",
+  "description": "Friend & Connect web application connecting Users (Male) and Listeners (Female) with coin recharge, audio/video calls, and chat.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/api.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
