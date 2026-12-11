@@ -143,6 +143,9 @@
           <button id="demo-listener-btn" type="button" class="btn btn-surface btn-full">
             👩 Try as Female Listener — Divya (Online)
           </button>
+          <button id="demo-admin-btn" type="button" class="btn btn-ghost btn-full" style="font-size:0.84rem;">
+            🛡 Open Admin Panel (admin@frndconnect.app)
+          </button>
         </div>
       </div>
     </div>
@@ -185,6 +188,10 @@
         <button class="nav-item" data-view="studio" data-roles="listener">
           <span class="nav-icon">📡</span>
           <span class="nav-label">Listener Studio</span>
+        </button>
+        <button class="nav-item" data-view="admin" data-roles="admin">
+          <span class="nav-icon">🛡</span>
+          <span class="nav-label">Admin Panel</span>
         </button>
         <button class="nav-item" data-view="live" data-roles="user,listener">
           <span class="nav-icon">🔴</span>
@@ -480,6 +487,60 @@
         <div id="call-history-list" class="history-list"></div>
       </section>
 
+      <!-- ADMIN PANEL VIEW -->
+      <section id="view-admin" class="view">
+        <header class="view-header">
+          <div>
+            <h2>🛡 Admin Control Panel</h2>
+            <p class="muted">Manage users, listeners, live streams, coin economy, payouts & safety</p>
+          </div>
+          <div class="header-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="admin-refresh-btn" class="btn btn-surface btn-sm" type="button">↻ Refresh</button>
+            <button id="admin-open-add-btn" class="btn btn-primary btn-sm" type="button">+ Add User / Listener</button>
+          </div>
+        </header>
+
+        <div id="admin-kpi-grid" class="admin-kpi-grid"></div>
+
+        <div class="admin-tabs">
+          <button class="admin-tab active" data-admin-tab="users">👥 Users & Listeners</button>
+          <button class="admin-tab" data-admin-tab="live">🔴 Live & Calls</button>
+          <button class="admin-tab" data-admin-tab="finance">💰 Revenue & Payouts</button>
+          <button class="admin-tab" data-admin-tab="reports">🚩 Safety Reports</button>
+        </div>
+
+        <div id="admin-panel-users" class="admin-tab-panel">
+          <div class="filter-bar glass-card">
+            <input id="admin-user-search" type="search" class="search-input" placeholder="Search by name, email, or city..." />
+            <select id="admin-role-filter">
+              <option value="">All Roles</option>
+              <option value="user">Male Users</option>
+              <option value="listener">Female Listeners</option>
+            </select>
+          </div>
+          <div id="admin-users-list" class="admin-list"></div>
+        </div>
+
+        <div id="admin-panel-live" class="admin-tab-panel hidden">
+          <h3 style="margin:0 0 10px;">Active Live Streams</h3>
+          <div id="admin-live-list" class="admin-list" style="margin-bottom:20px;"></div>
+          <h3 style="margin:0 0 10px;">Recent Audio & Video Calls</h3>
+          <div id="admin-calls-list" class="admin-list"></div>
+        </div>
+
+        <div id="admin-panel-finance" class="admin-tab-panel hidden">
+          <h3 style="margin:0 0 10px;">Listener Payout Requests</h3>
+          <div id="admin-payouts-list" class="admin-list" style="margin-bottom:20px;"></div>
+          <h3 style="margin:0 0 10px;">Recent Coin Transactions</h3>
+          <div id="admin-tx-list" class="admin-list"></div>
+        </div>
+
+        <div id="admin-panel-reports" class="admin-tab-panel hidden">
+          <h3 style="margin:0 0 10px;">Safety & Abuse Reports</h3>
+          <div id="admin-reports-list" class="admin-list"></div>
+        </div>
+      </section>
+
       <!-- MY PROFILE VIEW -->
       <section id="view-profile" class="view">
         <header class="view-header">
@@ -706,6 +767,56 @@
           <button type="submit" class="btn btn-primary btn-sm">Send</button>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADMIN ADD USER / LISTENER -->
+  <div id="admin-add-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>+ Add User or Listener</h3>
+        <button class="icon-btn modal-close" data-close="admin-add-modal">✕</button>
+      </div>
+      <form id="admin-add-form" class="auth-form">
+        <div class="field-row">
+          <div class="field">
+            <label for="adm-role">Role</label>
+            <select id="adm-role">
+              <option value="listener">Listener (Female)</option>
+              <option value="user">User (Male)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="adm-age">Age</label>
+            <input id="adm-age" type="number" min="18" max="99" value="24" required />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="adm-name">Name</label>
+            <input id="adm-name" type="text" placeholder="Anitha" required />
+          </div>
+          <div class="field">
+            <label for="adm-city">City</label>
+            <input id="adm-city" type="text" value="Chennai" required />
+          </div>
+        </div>
+        <div class="field">
+          <label for="adm-email">Email</label>
+          <input id="adm-email" type="email" placeholder="anitha@frndconnect.app" required />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="adm-audio-rate">Audio Rate / Coins</label>
+            <input id="adm-audio-rate" type="number" min="5" value="15" />
+          </div>
+          <div class="field">
+            <label for="adm-video-rate">Video Rate</label>
+            <input id="adm-video-rate" type="number" min="10" value="30" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+      </form>
     </div>
   </div>
 
