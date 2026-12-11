@@ -1515,6 +1515,16 @@ html[data-theme="light"] .watermark-pattern {
   box-shadow: 0 8px 22px rgba(236, 72, 153, 0.38);
 }
 
+.seg-badge {
+  background: #ef4444;
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.3;
+}
+
 .seg-divider {
   width: 1px;
   height: 18px;
@@ -1719,4 +1729,4 @@ html[data-theme="light"] .watermark-pattern {
   .qc-pill-btn { padding: 11px 14px; }
   .qc-trust-strip { font-size: 0.74rem; padding: 9px 8px; }
   .party-preview-grid { grid-template-columns: minmax(0, 1fr); }
-  }
+}
