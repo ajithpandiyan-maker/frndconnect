@@ -215,6 +215,19 @@ function initAuth() {
     }
   });
 
+  $('#demo-admin-btn').addEventListener('click', async () => {
+    try {
+      const { user } = await api('/api/auth/demo', {
+        method: 'POST',
+        body: JSON.stringify({ role: 'admin' })
+      });
+      showToast('Signed in as Platform Admin 🛡', 'success');
+      await enterApp(user);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
   $('#logout-btn').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     if (state.eventSource) {
@@ -243,25 +256,28 @@ async function enterApp(user) {
   connectRealtime();
 
   await Promise.all([
-    loadWallet(),
-    loadChats(),
-    loadCallHistory(),
-    loadLiveStreams(),
+    user.role === 'admin' ? loadAdminOverview() : loadWallet(),
+    user.role === 'admin' ? Promise.resolve() : loadChats(),
+    user.role === 'admin' ? Promise.resolve() : loadCallHistory(),
+    user.role === 'admin' ? Promise.resolve() : loadLiveStreams(),
     user.role === 'user' ? loadListeners() : Promise.resolve()
   ]);
 
   populateProfileEditor();
   if (user.role === 'listener') populateStudio();
-  switchView(user.role === 'listener' ? 'studio' : 'listeners');
+  switchView(user.role === 'admin' ? 'admin' : user.role === 'listener' ? 'studio' : 'listeners');
 }
 
 function syncUserUI() {
   const u = state.user;
   if (!u) return;
   $('#sidebar-name').textContent = u.name;
-  $('#sidebar-role-badge').textContent = `${u.role === 'listener' ? 'Female Listener' : 'Male User'} · ${u.city || 'India'}`;
-  $('#sidebar-avatar').src = u.avatar || '/api/avatar/user/0';
+  $('#sidebar-role-badge').textContent = u.role === 'admin'
+    ? 'Platform Admin · HQ'
+    : `${u.role === 'listener' ? 'Female Listener' : 'Male User'} · ${u.city || 'India'}`;
+  $('#sidebar-avatar').src = u.avatar || '/avatars/karthik.jpg';
 
+  $('#sidebar-wallet-box').classList.toggle('hidden', u.role === 'admin');
   if (u.role === 'listener') {
     $('#sidebar-wallet-label').textContent = 'Earned Coins';
     $('#sidebar-wallet-value').textContent = `💎 ${u.earnedCoins || 0}`;
@@ -550,6 +566,7 @@ function switchView(viewName) {
   if (viewName === 'listeners') loadListeners();
   if (viewName === 'studio') populateStudio();
   if (viewName === 'live') loadLiveStreams();
+  if (viewName === 'admin') loadAdminOverview();
   if (viewName === 'chats') loadChats();
   if (viewName === 'wallet') loadWallet();
   if (viewName === 'history') loadCallHistory();
@@ -1859,6 +1876,239 @@ function initLiveRooms() {
   });
 }
 
+/* ---------------- ADMIN PANEL ---------------- */
+let adminDataCache = null;
+
+async function loadAdminOverview() {
+  if (state.user?.role !== 'admin') return;
+  try {
+    adminDataCache = await api('/api/admin/overview');
+    renderAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function renderAdminDashboard() {
+  if (!adminDataCache) return;
+  const { stats, users, calls, liveStreams, transactions, reports } = adminDataCache;
+
+  $('#admin-kpi-grid').innerHTML = `
+    <div class="glass-card admin-kpi-card"><span class="muted small">Male Users</span><strong>👨 ${stats.totalUsers}</strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Female Listeners</span><strong>👩 ${stats.totalListeners} <span class="small muted">(${stats.onlineListeners} online)</span></strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Active Live Rooms</span><strong>🔴 ${stats.liveNow}</strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Total Calls</span><strong>📞 ${stats.totalCalls}</strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Recharge Revenue</span><strong style="color:var(--online);">₹${stats.totalRevenueInr}</strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Open Reports</span><strong style="color:${stats.openReports ? '#f87171' : 'var(--text)'};">🚩 ${stats.openReports}</strong></div>
+  `;
+
+  // Users & Listeners list
+  const q = ($('#admin-user-search').value || '').trim().toLowerCase();
+  const roleFilter = $('#admin-role-filter').value;
+  const filteredUsers = users
+    .filter((u) => !roleFilter || u.role === roleFilter)
+    .filter((u) => !q || u.name.toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q) || (u.city || '').toLowerCase().includes(q));
+
+  $('#admin-users-list').innerHTML = filteredUsers.map((u) => `
+    <div class="glass-card admin-row">
+      <div class="admin-user-left">
+        <img src="${esc(u.avatar)}" alt="${esc(u.name)}" />
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>${esc(u.name)}, ${u.age}</strong>
+            <span class="role-badge">${u.role === 'listener' ? 'Female Listener' : 'Male User'}</span>
+            ${u.verified ? '<span class="verified-badge" title="Verified">✓</span>' : ''}
+            ${u.suspended ? '<span class="role-badge suspended">Suspended</span>' : ''}
+          </div>
+          <div class="muted small">${esc(u.email)} · ${esc(u.city)}</div>
+          <div class="small" style="color:var(--gold);">
+            ${u.role === 'listener'
+              ? `💎 Earned: ${u.earnedCoins || 0} · 📞 ${u.audioRate}/m · 📹 ${u.videoRate}/m · ${u.status}`
+              : `🪙 Coins: ${u.coins || 0}`}
+          </div>
+        </div>
+      </div>
+      <div class="admin-actions">
+        ${u.role === 'user' ? `<button type="button" class="btn btn-surface btn-sm" data-adm-coins="${esc(u.id)}">+100 🪙</button>` : ''}
+        <button type="button" class="btn btn-surface btn-sm" data-adm-verify="${esc(u.id)}" data-val="${u.verified ? '0' : '1'}">${u.verified ? 'Unverify' : '✓ Verify'}</button>
+        <button type="button" class="btn ${u.suspended ? 'btn-like' : 'btn-surface'} btn-sm" data-adm-suspend="${esc(u.id)}" data-val="${u.suspended ? '0' : '1'}">${u.suspended ? 'Activate' : 'Suspend'}</button>
+        <button type="button" class="btn btn-danger btn-sm" data-adm-del="${esc(u.id)}">Delete</button>
+      </div>
+    </div>
+  `).join('') || '<div class="muted small">No matching users.</div>';
+
+  // Bind user action buttons
+  $$('[data-adm-coins]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/users/${b.dataset.admCoins}/update`, { method: 'POST', body: JSON.stringify({ addCoins: 100 }) });
+      showToast('+100 Coins credited!', 'success');
+      loadAdminOverview();
+    };
+  });
+  $$('[data-adm-verify]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/users/${b.dataset.admVerify}/update`, { method: 'POST', body: JSON.stringify({ verified: b.dataset.val === '1' }) });
+      loadAdminOverview();
+    };
+  });
+  $$('[data-adm-suspend]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/users/${b.dataset.admSuspend}/update`, { method: 'POST', body: JSON.stringify({ suspended: b.dataset.val === '1' }) });
+      showToast(b.dataset.val === '1' ? 'Account suspended' : 'Account activated', 'info');
+      loadAdminOverview();
+    };
+  });
+  $$('[data-adm-del]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/users/${b.dataset.admDel}`, { method: 'DELETE' });
+      showToast('Account deleted', 'info');
+      loadAdminOverview();
+    };
+  });
+
+  // Live Streams & Calls
+  $('#admin-live-list').innerHTML = liveStreams.length
+    ? liveStreams.map((s) => `
+      <div class="glass-card admin-row">
+        <div>
+          <strong>🔴 ${esc(s.title)}</strong>
+          <div class="muted small">Host: ${esc(s.host.name)} · ${s.mode.toUpperCase()} · 👁 ${s.viewerCount} watching · 🎁 ${s.totalGifts} 🪙</div>
+        </div>
+        <button type="button" class="btn btn-danger btn-sm" data-adm-end-live="${esc(s.id)}">End Stream</button>
+      </div>
+    `).join('')
+    : '<div class="muted small">No live streams running right now.</div>';
+
+  $$('[data-adm-end-live]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/live/${b.dataset.admEndLive}/end`, { method: 'POST' });
+      showToast('Live stream ended by Admin', 'info');
+      loadAdminOverview();
+    };
+  });
+
+  $('#admin-calls-list').innerHTML = calls.length
+    ? calls.map((c) => `
+      <div class="glass-card admin-row">
+        <div>
+          <strong>${c.type === 'video' ? '📹' : '📞'} ${esc(c.callerName)} → ${esc(c.listenerName)}</strong>
+          <div class="muted small">${formatDuration(c.durationSec || 0)} · ${new Date(c.startedAt).toLocaleString()} · Status: ${esc(c.status)}</div>
+        </div>
+        <strong style="color:var(--gold);">🪙 ${c.coinsCharged || 0}</strong>
+      </div>
+    `).join('')
+    : '<div class="muted small">No calls recorded yet.</div>';
+
+  // Payouts & Transactions
+  const payouts = transactions.filter((t) => t.type === 'payout');
+  $('#admin-payouts-list').innerHTML = payouts.length
+    ? payouts.map((p) => `
+      <div class="glass-card admin-row">
+        <div>
+          <strong>${esc(p.userName)} — ${esc(p.label)}</strong>
+          <div class="muted small">${new Date(p.createdAt).toLocaleString()} · Status: <strong>${esc(p.payoutStatus || 'pending')}</strong></div>
+        </div>
+        ${p.payoutStatus === 'paid'
+          ? '<span class="role-badge" style="color:var(--online);">✓ Paid</span>'
+          : `<button type="button" class="btn btn-like btn-sm" data-adm-payout="${esc(p.id)}">Mark Paid</button>`}
+      </div>
+    `).join('')
+    : '<div class="muted small">No payout requests yet.</div>';
+
+  $$('[data-adm-payout]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/payouts/${b.dataset.admPayout}/approve`, { method: 'POST' });
+      showToast('Payout marked as paid!', 'success');
+      loadAdminOverview();
+    };
+  });
+
+  $('#admin-tx-list').innerHTML = transactions.map((t) => `
+    <div class="tx-row">
+      <div>
+        <strong>${esc(t.userName)}: ${esc(t.label)}</strong>
+        <div class="muted small">${new Date(t.createdAt).toLocaleString()}</div>
+      </div>
+      <span class="tx-amt ${t.amount >= 0 ? 'pos' : 'neg'}">${t.amount >= 0 ? `+${t.amount}` : t.amount} 🪙</span>
+    </div>
+  `).join('');
+
+  // Safety Reports
+  $('#admin-reports-list').innerHTML = reports.length
+    ? reports.map((r) => `
+      <div class="glass-card admin-row">
+        <div>
+          <strong>🚩 ${esc(r.reporterName)} reported ${esc(r.targetName)}</strong>
+          <div class="muted small">Reason: ${esc(r.reason)} · ${new Date(r.createdAt).toLocaleString()} · Status: <strong>${esc(r.status)}</strong></div>
+        </div>
+        <div class="admin-actions">
+          ${r.status !== 'resolved' ? `
+            <button type="button" class="btn btn-surface btn-sm" data-adm-res="${esc(r.id)}">Resolve</button>
+            <button type="button" class="btn btn-danger btn-sm" data-adm-res-sus="${esc(r.id)}">Suspend & Resolve</button>
+          ` : '<span class="role-badge">Resolved</span>'}
+        </div>
+      </div>
+    `).join('')
+    : '<div class="muted small">No safety reports 🎉</div>';
+
+  $$('[data-adm-res]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/reports/${b.dataset.admRes}/resolve`, { method: 'POST', body: JSON.stringify({ suspendTarget: false }) });
+      loadAdminOverview();
+    };
+  });
+  $$('[data-adm-res-sus]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/reports/${b.dataset.admResSus}/resolve`, { method: 'POST', body: JSON.stringify({ suspendTarget: true }) });
+      showToast('User suspended & report resolved', 'info');
+      loadAdminOverview();
+    };
+  });
+}
+
+function initAdmin() {
+  $('#admin-refresh-btn').addEventListener('click', loadAdminOverview);
+  $('#admin-user-search').addEventListener('input', renderAdminDashboard);
+  $('#admin-role-filter').addEventListener('change', renderAdminDashboard);
+
+  $$('.admin-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $$('.admin-tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const tab = btn.dataset.adminTab;
+      $$('.admin-tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== `admin-panel-${tab}`));
+    });
+  });
+
+  $('#admin-open-add-btn').addEventListener('click', () => {
+    $('#admin-add-modal').classList.remove('hidden');
+  });
+
+  $('#admin-add-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          role: $('#adm-role').value,
+          age: Number($('#adm-age').value),
+          name: $('#adm-name').value.trim(),
+          city: $('#adm-city').value.trim(),
+          email: $('#adm-email').value.trim(),
+          audioRate: Number($('#adm-audio-rate').value || 15),
+          videoRate: Number($('#adm-video-rate').value || 30)
+        })
+      });
+      $('#admin-add-modal').classList.add('hidden');
+      $('#admin-add-form').reset();
+      showToast('Account created!', 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
 /* ---------------- BOOTSTRAP ---------------- */
 async function bootstrap() {
   initTheme();
@@ -1869,6 +2119,7 @@ async function bootstrap() {
   initWallet();
   initCallControls();
   initLiveRooms();
+  initAdmin();
   initChats();
   initProfile();
   initModals();
