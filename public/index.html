@@ -182,34 +182,25 @@
 
       <nav class="nav-list" id="nav-list" aria-label="Primary Navigation">
         <button class="nav-item active" data-view="listeners" data-roles="user">
-          <span class="nav-icon">🎙</span>
-          <span class="nav-label">Listeners</span>
+          <span class="nav-icon">🏠</span>
+          <span class="nav-label">Home</span>
         </button>
         <button class="nav-item" data-view="studio" data-roles="listener">
-          <span class="nav-icon">📡</span>
-          <span class="nav-label">Listener Studio</span>
+          <span class="nav-icon">🏠</span>
+          <span class="nav-label">Home</span>
         </button>
         <button class="nav-item" data-view="admin" data-roles="admin">
           <span class="nav-icon">🛡</span>
           <span class="nav-label">Admin Panel</span>
         </button>
-        <button class="nav-item" data-view="live" data-roles="user,listener">
-          <span class="nav-icon">🔴</span>
-          <span class="nav-label">Live Rooms</span>
-          <span id="badge-live" class="nav-badge hidden">0</span>
+        <button class="nav-item" data-view="history" data-roles="user,listener">
+          <span class="nav-icon">🕒</span>
+          <span class="nav-label">Recent</span>
         </button>
         <button class="nav-item" data-view="chats" data-roles="user,listener">
           <span class="nav-icon">💬</span>
-          <span class="nav-label">Chats</span>
+          <span class="nav-label">Chat</span>
           <span id="badge-chats" class="nav-badge hidden">0</span>
-        </button>
-        <button class="nav-item" data-view="wallet" data-roles="user,listener">
-          <span class="nav-icon">🪙</span>
-          <span class="nav-label" id="nav-wallet-label">Coin Wallet</span>
-        </button>
-        <button class="nav-item" data-view="history" data-roles="user,listener">
-          <span class="nav-icon">📞</span>
-          <span class="nav-label">Call History</span>
         </button>
         <button class="nav-item" data-view="profile" data-roles="user,listener">
           <span class="nav-icon">👤</span>
@@ -235,10 +226,15 @@
           <span>🌿</span>
           <span>Listeners</span>
         </button>
+        <button type="button" class="seg-pill" data-seg="studio" data-roles="listener">
+          <span>📡</span>
+          <span>Studio</span>
+        </button>
         <span class="seg-divider" aria-hidden="true"></span>
         <button type="button" class="seg-pill" data-seg="live" data-roles="user,listener">
           <span>((•))</span>
           <span>Live</span>
+          <span id="badge-live" class="seg-badge hidden">0</span>
         </button>
         <span class="seg-divider" aria-hidden="true"></span>
         <button type="button" class="seg-pill" data-seg="parties" data-roles="user,listener">
@@ -633,6 +629,9 @@
             <h2>My Profile</h2>
             <p class="muted">Customize your bio, languages, and favorite topics</p>
           </div>
+          <div class="header-actions">
+            <button id="profile-wallet-btn" type="button" class="btn btn-surface btn-sm">🪙 <span id="profile-wallet-label">Coin Wallet</span></button>
+          </div>
         </header>
 
         <div class="profile-editor-grid">
@@ -972,4 +971,4 @@
 
   <script src="/app.js"></script>
 </body>
-                                          </html>
+</html>
