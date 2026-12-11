@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#7c3aed" />
+  <meta name="theme-color" content="#ec4899" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -229,6 +229,24 @@
         <button id="mobile-wallet-btn" class="wallet-chip">🪙 <span id="mobile-coin-count">500</span></button>
       </div>
 
+      <!-- TOP SEGMENTED DISCOVER BAR -->
+      <nav id="discover-seg-bar" class="discover-seg-bar hidden" aria-label="Section Switcher">
+        <button type="button" class="seg-pill active" data-seg="listeners" data-roles="user">
+          <span>🌿</span>
+          <span>Listeners</span>
+        </button>
+        <span class="seg-divider" aria-hidden="true"></span>
+        <button type="button" class="seg-pill" data-seg="live" data-roles="user,listener">
+          <span>((•))</span>
+          <span>Live</span>
+        </button>
+        <span class="seg-divider" aria-hidden="true"></span>
+        <button type="button" class="seg-pill" data-seg="parties" data-roles="user,listener">
+          <span>👥</span>
+          <span>Parties</span>
+        </button>
+      </nav>
+
       <!-- LISTENERS DIRECTORY (MALE USER) -->
       <section id="view-listeners" class="view active">
         <header class="view-header">
@@ -240,6 +258,36 @@
             <button id="header-recharge-btn" class="btn btn-primary btn-sm">🪙 Recharge Coins</button>
           </div>
         </header>
+
+        <!-- QUICK CONNECT HERO CARD -->
+        <div class="quick-connect-card">
+          <div class="qc-top-row">
+            <div class="qc-bolt-badge" aria-hidden="true">⚡</div>
+            <div class="qc-copy">
+              <h3>Quick Connect</h3>
+              <p>Discover and connect with a new buddy instantly. Meet someone new!</p>
+            </div>
+          </div>
+          <div class="qc-actions-row">
+            <button id="btn-find-buddy" type="button" class="qc-pill-btn qc-find-btn">
+              <span class="qc-pill-icon">👥</span>
+              <span class="qc-pill-label">Find a Buddy</span>
+              <span class="qc-arrow">›</span>
+            </button>
+            <button id="btn-surprise-match" type="button" class="qc-pill-btn qc-surprise-btn">
+              <span class="qc-pill-icon">✨</span>
+              <span class="qc-pill-label">Surprise Match</span>
+              <span class="qc-arrow">›</span>
+            </button>
+          </div>
+          <div class="qc-trust-strip">
+            <span>⚡ Instant match</span>
+            <span class="qc-sep" aria-hidden="true"></span>
+            <span>👁‍🗨 Anonymous</span>
+            <span class="qc-sep" aria-hidden="true"></span>
+            <span>🛡 Verified</span>
+          </div>
+        </div>
 
         <div class="filter-bar glass-card">
           <input id="filter-search" type="search" class="search-input" placeholder="Search by name, topic, or city..." />
@@ -394,6 +442,43 @@
           <div class="empty-icon">📡</div>
           <h3>No listeners are live right now</h3>
           <p class="muted">Check back soon or start a private 1-on-1 Audio/Video call from Listeners.</p>
+        </div>
+      </section>
+
+      <!-- PARTIES ROOM VIEW (UPCOMING) -->
+      <section id="view-parties" class="view">
+        <header class="view-header">
+          <div>
+            <h2>🎉 Parties Room <span class="upcoming-badge">Upcoming</span></h2>
+            <p class="muted">Group voice & chill hangout rooms launching in a future update</p>
+          </div>
+        </header>
+
+        <div class="parties-upcoming-card glass-card">
+          <div class="parties-hero-icon">🎧✨</div>
+          <h3>Parties Room is Coming Soon!</h3>
+          <p class="muted">Soon you’ll be able to join multi-speaker voice parties, topic rooms, and interactive friend circles right here.</p>
+          <div class="party-preview-grid">
+            <div class="party-preview-tile">
+              <span class="upcoming-tag">Upcoming</span>
+              <strong>🌙 Late Night Chill Circle</strong>
+              <span class="muted small">Up to 8 speakers · Music & Stories</span>
+            </div>
+            <div class="party-preview-tile">
+              <span class="upcoming-tag">Upcoming</span>
+              <strong>🎶 Tamil & Indie Jam Room</strong>
+              <span class="muted small">Open mic lounge · Live gifts</span>
+            </div>
+            <div class="party-preview-tile">
+              <span class="upcoming-tag">Upcoming</span>
+              <strong>☕ Stress-Free Coffee Club</strong>
+              <span class="muted small">Friendly casual conversations</span>
+            </div>
+          </div>
+          <div class="parties-cta-row">
+            <button id="parties-to-listeners-btn" type="button" class="btn btn-primary">🎙 Explore Listeners</button>
+            <button id="parties-to-live-btn" type="button" class="btn btn-surface">🔴 Watch Live Rooms</button>
+          </div>
         </div>
       </section>
 
@@ -646,9 +731,9 @@
         <div id="gift-float-banner" class="gift-float-banner hidden"></div>
       </div>
 
-      <!-- Gift Tips (visible for Male Caller) -->
+      <!-- Gift Tips / Cheer (visible for Caller & Listener) -->
       <div id="call-gift-bar" class="call-gift-bar">
-        <span class="small muted">Send Gift:</span>
+        <span id="call-gift-label" class="small muted">Send Gift:</span>
         <button type="button" class="gift-btn" data-gift="rose">🌹 10</button>
         <button type="button" class="gift-btn" data-gift="coffee">☕ 25</button>
         <button type="button" class="gift-btn" data-gift="heart">💖 50</button>
@@ -745,7 +830,7 @@
           </div>
           <div id="live-viewer-actions" class="live-viewer-actions">
             <div class="call-gift-bar">
-              <span class="small muted">Gift:</span>
+              <span id="live-gift-label" class="small muted">Gift:</span>
               <button type="button" class="gift-btn live-gift-btn" data-gift="rose">🌹 10</button>
               <button type="button" class="gift-btn live-gift-btn" data-gift="coffee">☕ 25</button>
               <button type="button" class="gift-btn live-gift-btn" data-gift="heart">💖 50</button>
@@ -820,6 +905,51 @@
     </div>
   </div>
 
+  <!-- MODAL: LISTENER PROFILE DETAIL -->
+  <div id="listener-profile-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card listener-profile-modal">
+      <div class="modal-header">
+        <h3>Listener Profile</h3>
+        <button class="icon-btn modal-close" data-close="listener-profile-modal">✕</button>
+      </div>
+      <div class="lp-hero">
+        <div class="avatar-wrap">
+          <img id="lp-avatar" src="/avatars/divya.jpg" alt="Listener" />
+          <span id="lp-status-dot" class="status-dot online"></span>
+        </div>
+        <div class="lp-meta">
+          <div class="listener-name-row">
+            <span id="lp-name">Divya, 24</span>
+            <span id="lp-verified" class="verified-badge" title="Verified Listener">✓</span>
+          </div>
+          <div id="lp-sub" class="listener-sub">Chennai · 180 calls</div>
+          <div id="lp-rating" class="rating-row">★ 4.9 (95)</div>
+        </div>
+        <button id="lp-fav-btn" type="button" class="fav-btn" title="Favorite">♡</button>
+      </div>
+      <p id="lp-bio" class="listener-bio"></p>
+      <div class="lp-chips-group">
+        <div class="small muted">Languages</div>
+        <div id="lp-langs" class="chip-row"></div>
+      </div>
+      <div class="lp-chips-group">
+        <div class="small muted">Topics</div>
+        <div id="lp-topics" class="chip-row"></div>
+      </div>
+      <div class="listener-rates-row">
+        <button id="lp-audio-btn" type="button" class="call-action-btn audio">
+          <strong>📞 Audio Call</strong>
+          <span id="lp-audio-rate">🪙 15/min</span>
+        </button>
+        <button id="lp-video-btn" type="button" class="call-action-btn video">
+          <strong>📹 Video Call</strong>
+          <span id="lp-video-rate">🪙 30/min</span>
+        </button>
+      </div>
+      <button id="lp-chat-btn" type="button" class="btn btn-surface btn-full" style="margin-top:10px;">💬 Send Message</button>
+    </div>
+  </div>
+
   <!-- MODAL: SAFETY / REPORT -->
   <div id="safety-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -842,4 +972,4 @@
 
   <script src="/app.js"></script>
 </body>
-</html>
+                                          </html>
