@@ -557,12 +557,36 @@ function initNav() {
   });
   $('#sidebar-profile-pill').addEventListener('click', () => switchView('profile'));
   $('#mobile-wallet-btn').addEventListener('click', () => switchView('wallet'));
+  $$('.seg-pill').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.seg));
+  });
+  $('#parties-to-listeners-btn').addEventListener('click', () => switchView('listeners'));
+  $('#parties-to-live-btn').addEventListener('click', () => switchView('live'));
+}
+
+function updateDiscoverSegBar(viewName) {
+  const bar = $('#discover-seg-bar');
+  if (!bar) return;
+  const role = state.user?.role;
+  const showBar = role && role !== 'admin' && ['listeners', 'live', 'parties'].includes(viewName);
+  bar.classList.toggle('hidden', !showBar);
+  if (!showBar) return;
+  $$('.seg-pill').forEach((pill) => {
+    const roles = (pill.dataset.roles || '').split(',');
+    const allowed = roles.includes(role);
+    pill.classList.toggle('hidden', !allowed);
+    pill.classList.toggle('active', pill.dataset.seg === viewName);
+  });
+  $$('.seg-divider').forEach((sep, idx) => {
+    sep.classList.toggle('hidden', role === 'listener' && idx === 0);
+  });
 }
 
 function switchView(viewName) {
   state.activeView = viewName;
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === viewName));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+  updateDiscoverSegBar(viewName);
   if (viewName === 'listeners') loadListeners();
   if (viewName === 'studio') populateStudio();
   if (viewName === 'live') loadLiveStreams();
@@ -610,11 +634,11 @@ function renderListeners() {
 
     card.innerHTML = `
       <div class="listener-top">
-        <div class="avatar-wrap">
+        <div class="avatar-wrap clickable-profile" title="View Listener Profile">
           <img src="${esc(l.avatar)}" alt="${esc(l.name)}" />
           <span class="status-dot ${esc(l.status)}"></span>
         </div>
-        <div class="listener-title-area">
+        <div class="listener-title-area clickable-profile" title="View Listener Profile">
           <div class="listener-name-row">
             <span>${esc(l.name)}, ${esc(l.age)}</span>
             ${l.verified ? '<span class="verified-badge" title="Verified Listener">✓</span>' : ''}
@@ -625,7 +649,7 @@ function renderListeners() {
         <button class="fav-btn ${l.isFavorite ? 'active' : ''}" title="Favorite">${l.isFavorite ? '♥' : '♡'}</button>
       </div>
 
-      <p class="listener-bio">${esc(l.bio || '')}</p>
+      <p class="listener-bio clickable-profile">${esc(l.bio || '')}</p>
 
       <div class="chip-row">
         ${(l.languages || []).map((lang) => `<span class="chip lang">${esc(lang)}</span>`).join('')}
@@ -645,7 +669,10 @@ function renderListeners() {
 
       <div class="listener-footer-actions">
         <span class="status-pill ${esc(l.status)}">● ${esc(l.status)}</span>
-        <button class="btn btn-surface btn-sm" data-chat="1">💬 Message</button>
+        <div class="listener-card-footer-btns">
+          <button class="btn btn-surface btn-sm" data-profile="1">👤 Profile</button>
+          <button class="btn btn-surface btn-sm" data-chat="1">💬 Message</button>
+        </div>
       </div>
     `;
 
@@ -655,6 +682,10 @@ function renderListeners() {
       renderListeners();
     });
 
+    card.querySelectorAll('.clickable-profile').forEach((el) => {
+      el.addEventListener('click', () => openListenerProfileModal(l));
+    });
+    card.querySelector('[data-profile="1"]').addEventListener('click', () => openListenerProfileModal(l));
     card.querySelector('[data-call="audio"]').addEventListener('click', () => startCall(l, 'audio'));
     card.querySelector('[data-call="video"]').addEventListener('click', () => startCall(l, 'video'));
     card.querySelector('[data-chat="1"]').addEventListener('click', async () => {
@@ -666,7 +697,114 @@ function renderListeners() {
   });
 }
 
+let activeProfileListener = null;
+
+function openListenerProfileModal(listener) {
+  activeProfileListener = listener;
+  const isOnline = listener.status === 'online';
+  $('#lp-avatar').src = listener.avatar || '/avatars/divya.jpg';
+  $('#lp-status-dot').className = `status-dot ${esc(listener.status)}`;
+  $('#lp-name').textContent = `${listener.name}, ${listener.age}`;
+  $('#lp-verified').classList.toggle('hidden', !listener.verified);
+  $('#lp-sub').textContent = `${listener.city || 'India'} · ${listener.totalCalls || 0} calls · ${listener.status}`;
+  $('#lp-rating').innerHTML = `★ ${listener.rating || 4.8} <span class="muted small">(${listener.ratingCount || 0} reviews)</span>`;
+  $('#lp-bio').textContent = listener.bio || 'Friendly listener available for meaningful conversations.';
+  $('#lp-fav-btn').textContent = listener.isFavorite ? '♥' : '♡';
+  $('#lp-fav-btn').classList.toggle('active', !!listener.isFavorite);
+  $('#lp-langs').innerHTML = (listener.languages || []).map((lang) => `<span class="chip lang">${esc(lang)}</span>`).join('');
+  $('#lp-topics').innerHTML = (listener.topics || []).map((t) => `<span class="chip">${esc(t)}</span>`).join('');
+
+  const audioBtn = $('#lp-audio-btn');
+  const videoBtn = $('#lp-video-btn');
+  audioBtn.disabled = !(isOnline && listener.audioEnabled !== false);
+  videoBtn.disabled = !(isOnline && listener.videoEnabled !== false);
+  $('#lp-audio-rate').textContent = `🪙 ${listener.audioRate}/min`;
+  $('#lp-video-rate').textContent = listener.videoEnabled ? `🪙 ${listener.videoRate}/min` : 'Audio Only';
+
+  $('#listener-profile-modal').classList.remove('hidden');
+}
+
+async function handleFindBuddy() {
+  try {
+    const { listeners } = await api('/api/listeners?status=online');
+    const pool = (listeners || []).filter((l) => l.status === 'online' && l.audioEnabled !== false);
+    if (!pool.length) {
+      return showToast('No listeners are online right now — check back soon!', 'error');
+    }
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    showToast(`🎲 Find a Buddy matched you with ${picked.name}!`, 'info');
+    await startCall(picked, 'audio');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleSurpriseMatch() {
+  try {
+    const { listeners } = await api('/api/listeners?status=online');
+    const pool = (listeners || []).filter((l) => l.status === 'online' && l.audioEnabled !== false);
+    if (!pool.length) {
+      return showToast('No listeners are online right now — check back soon!', 'error');
+    }
+    const myLangs = new Set((state.user?.languages || []).map((x) => x.toLowerCase()));
+    const myTopics = new Set((state.user?.topics || []).map((x) => x.toLowerCase()));
+
+    const scored = pool.map((l) => {
+      const langHits = (l.languages || []).filter((x) => myLangs.has(x.toLowerCase()));
+      const topicHits = (l.topics || []).filter((x) => myTopics.has(x.toLowerCase()));
+      return {
+        listener: l,
+        score: langHits.length * 4 + topicHits.length * 3,
+        matchedTags: [...langHits, ...topicHits]
+      };
+    });
+
+    const maxScore = Math.max(...scored.map((s) => s.score));
+    const topMatches = scored.filter((s) => s.score === maxScore);
+    const chosen = topMatches[Math.floor(Math.random() * topMatches.length)];
+
+    if (chosen.score > 0) {
+      showToast(`✨ Surprise Match: ${chosen.listener.name} (${chosen.matchedTags.slice(0, 3).join(' · ')})`, 'success');
+    } else {
+      showToast(`✨ Surprise Match connected you with ${chosen.listener.name}!`, 'info');
+    }
+    await startCall(chosen.listener, 'audio');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 function initListenerFilters() {
+  $('#btn-find-buddy').addEventListener('click', handleFindBuddy);
+  $('#btn-surprise-match').addEventListener('click', handleSurpriseMatch);
+
+  $('#lp-fav-btn').addEventListener('click', async () => {
+    if (!activeProfileListener) return;
+    const res = await api(`/api/listeners/${activeProfileListener.id}/favorite`, { method: 'POST' });
+    activeProfileListener.isFavorite = res.isFavorite;
+    $('#lp-fav-btn').textContent = res.isFavorite ? '♥' : '♡';
+    $('#lp-fav-btn').classList.toggle('active', !!res.isFavorite);
+    renderListeners();
+  });
+  $('#lp-audio-btn').addEventListener('click', () => {
+    if (!activeProfileListener) return;
+    const target = activeProfileListener;
+    $('#listener-profile-modal').classList.add('hidden');
+    startCall(target, 'audio');
+  });
+  $('#lp-video-btn').addEventListener('click', () => {
+    if (!activeProfileListener) return;
+    const target = activeProfileListener;
+    $('#listener-profile-modal').classList.add('hidden');
+    startCall(target, 'video');
+  });
+  $('#lp-chat-btn').addEventListener('click', async () => {
+    if (!activeProfileListener) return;
+    const target = activeProfileListener;
+    $('#listener-profile-modal').classList.add('hidden');
+    switchView('chats');
+    await openChat(target.id, target);
+  });
   ['#filter-search', '#filter-language', '#filter-topic', '#filter-status'].forEach((sel) => {
     $(sel).addEventListener('input', loadListeners);
     $(sel).addEventListener('change', loadListeners);
@@ -987,7 +1125,9 @@ async function openCallModal(call, partner, isCaller) {
   $('#call-partner-sub').textContent = call.status === 'active' ? 'Connected' : 'Calling...';
   $('#call-coins-left').textContent = isCaller ? `🪙 ${state.user.coins}` : `💎 ${state.user.earnedCoins}`;
   $('#call-rate-badge').textContent = `${call.ratePerMin}/min`;
-  $('#call-gift-bar').classList.toggle('hidden', !isCaller);
+  $('#call-gift-bar').classList.remove('hidden');
+  const giftLabel = $('#call-gift-label');
+  if (giftLabel) giftLabel.textContent = isCaller ? 'Send Gift:' : 'Send Cheer:';
   $('#btn-call-cam').classList.toggle('hidden', call.type !== 'video');
   $('#btn-call-mute').classList.remove('off');
   $('#btn-call-mute').innerHTML = '🎤 <span>Mute</span>';
@@ -1248,7 +1388,7 @@ function initCallControls() {
     loadCallHistory();
   });
 
-  $$('.gift-btn').forEach((btn) => {
+  $$('#call-gift-bar .gift-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!state.activeCall) return;
       try {
@@ -1695,10 +1835,18 @@ async function openLiveRoomModal(stream) {
 
   $('#btn-leave-end-live').textContent = isHost ? 'End Live' : 'Leave';
   $('#live-host-controls').classList.toggle('hidden', !isHost);
-  $('#live-viewer-actions').classList.toggle('hidden', isHost);
+  $('#live-viewer-actions').classList.remove('hidden');
+  $('#live-1on1-btn').classList.toggle('hidden', isHost);
+  const liveGiftLabel = $('#live-gift-label');
+  if (liveGiftLabel) liveGiftLabel.textContent = isHost ? 'Host Gift:' : 'Gift:';
   $('#btn-live-cam').classList.toggle('hidden', stream.mode !== 'video');
   $('#btn-live-mute').classList.remove('off');
   $('#btn-live-cam').classList.remove('off');
+
+  const liveShell = $('#live-room-modal .live-room-shell');
+  liveShell.classList.add('call-fullscreen');
+  state.liveFullscreen = true;
+  $('#btn-live-fullscreen').textContent = '🗗';
 
   $('#live-remote-audio').srcObject = null;
   $('#live-remote-video').srcObject = null;
@@ -1849,10 +1997,12 @@ function initLiveRooms() {
           method: 'POST',
           body: JSON.stringify({ giftId: btn.dataset.gift })
         });
-        state.user.coins = res.coins;
-        syncUserUI();
-        $('#live-room-coins').textContent = `🪙 ${state.user.coins}`;
-        loadWallet();
+        if (!res.hostGift) {
+          state.user.coins = res.coins;
+          syncUserUI();
+          $('#live-room-coins').textContent = `🪙 ${state.user.coins}`;
+          loadWallet();
+        }
       } catch (err) {
         if (err.status === 402) {
           showToast(err.message, 'error');
