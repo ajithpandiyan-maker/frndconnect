@@ -770,8 +770,13 @@ async function handleApi(req, res, urlObj) {
       if (!gift) return sendJson(res, 400, { error: 'Invalid gift' });
       const caller = db.users.find((u) => u.id === call.callerId);
       const listener = db.users.find((u) => u.id === call.listenerId);
-      if (!caller || !listener || caller.id !== me.id) {
-        return sendJson(res, 403, { error: 'Only caller can send gift tips' });
+      if (!caller || !listener || (caller.id !== me.id && listener.id !== me.id)) {
+        return sendJson(res, 403, { error: 'Not a participant in this call' });
+      }
+      if (listener.id === me.id) {
+        emitEvent(caller.id, 'call_gift', { callId: call.id, gift, fromName: listener.name, listenerGift: true });
+        emitEvent(listener.id, 'call_gift', { callId: call.id, gift, earnedCoins: listener.earnedCoins, fromName: listener.name, listenerGift: true });
+        return sendJson(res, 200, { ok: true, earnedCoins: listener.earnedCoins, gift, listenerGift: true });
       }
       if ((caller.coins || 0) < gift.coins) {
         return sendJson(res, 402, { error: `Need ${gift.coins} coins to send ${gift.name}` });
@@ -1078,7 +1083,27 @@ async function handleApi(req, res, urlObj) {
       if (!gift) return sendJson(res, 400, { error: 'Invalid gift' });
       const host = db.users.find((u) => u.id === stream.hostId);
       if (!host) return sendJson(res, 404, { error: 'Host not found' });
-      if (me.id === host.id) return sendJson(res, 400, { error: 'Cannot gift your own stream' });
+      if (me.id === host.id) {
+        const comment = {
+          id: `lc_${crypto.randomUUID().slice(0, 8)}`,
+          userId: me.id,
+          name: me.name,
+          role: 'gift',
+          text: `dropped a host gift ${gift.emoji} ${gift.name}!`,
+          createdAt: Date.now()
+        };
+        stream.comments.push(comment);
+        saveStore(db);
+        emitBroadcast('live_gift', {
+          streamId: stream.id,
+          fromName: me.name,
+          gift,
+          totalGifts: stream.totalGifts || 0,
+          comment,
+          hostGift: true
+        });
+        return sendJson(res, 200, { ok: true, coins: me.coins, gift, totalGifts: stream.totalGifts || 0, hostGift: true });
+      }
       if ((me.coins || 0) < gift.coins) {
         return sendJson(res, 402, { error: `Need ${gift.coins} coins to send ${gift.name}` });
       }
