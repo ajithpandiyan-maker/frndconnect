@@ -278,6 +278,9 @@ function syncUserUI() {
   $('#sidebar-avatar').src = u.avatar || '/avatars/karthik.jpg';
 
   $('#sidebar-wallet-box').classList.toggle('hidden', u.role === 'admin');
+  if ($('#mobile-wallet-btn')) {
+    $('#mobile-wallet-btn').classList.toggle('hidden', u.role === 'admin');
+  }
   if (u.role === 'listener') {
     $('#sidebar-wallet-label').textContent = 'Earned Coins';
     $('#sidebar-wallet-value').textContent = `💎 ${u.earnedCoins || 0}`;
@@ -330,6 +333,13 @@ function connectRealtime() {
     $('#incoming-caller-meta').textContent = `Earning rate: ${call.ratePerMin} coins/min`;
     $('#incoming-call-modal').classList.remove('hidden');
     startRingtone();
+  });
+
+  es.addEventListener('app_config', (ev) => {
+    try {
+      const { appConfig } = JSON.parse(ev.data);
+      applyAppConfig(appConfig);
+    } catch {}
   });
 
   es.addEventListener('call_accepted', (ev) => {
@@ -557,8 +567,16 @@ function initNav() {
   $$('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
-  $('#sidebar-profile-pill').addEventListener('click', () => switchView('profile'));
+  $('#sidebar-profile-pill').addEventListener('click', () => {
+    if (state.user?.role !== 'admin') switchView('profile');
+  });
   $('#mobile-wallet-btn').addEventListener('click', () => switchView('wallet'));
+  if ($('#mobile-logout-btn')) {
+    $('#mobile-logout-btn').addEventListener('click', () => $('#logout-btn').click());
+  }
+  if ($('#profile-logout-btn')) {
+    $('#profile-logout-btn').addEventListener('click', () => $('#logout-btn').click());
+  }
   if ($('#profile-wallet-btn')) {
     $('#profile-wallet-btn').addEventListener('click', () => switchView('wallet'));
   }
@@ -2224,6 +2242,34 @@ function renderAdminDashboard() {
       loadAdminOverview();
     };
   });
+
+  const cfg = adminDataCache.appConfig || {};
+  if ($('#adm-cfg-version')) {
+    $('#adm-cfg-version').value = cfg.latestApkVersion || '2.4';
+    $('#adm-cfg-min-version').value = cfg.minSupportedVersion || '2.0';
+    $('#adm-cfg-announcement').value = cfg.announcement || '';
+    $('#adm-cfg-support').value = cfg.supportEmail || 'support@frndconnect.app';
+    $('#adm-cfg-live').checked = cfg.liveRoomsEnabled !== false;
+    $('#adm-cfg-reg').checked = cfg.registrationOpen !== false;
+    $('#adm-cfg-force').checked = !!cfg.forceUpdate;
+    $('#adm-cfg-maint').checked = !!cfg.maintenanceMode;
+  }
+}
+
+function applyAppConfig(cfg) {
+  if (!cfg) return;
+  const banner = $('#app-announcement-banner');
+  if (banner) {
+    const text = cfg.maintenanceMode
+      ? '🛠 Maintenance notice: some features may be temporarily limited.'
+      : (cfg.announcement || '').trim();
+    banner.textContent = text;
+    banner.classList.toggle('hidden', !text);
+  }
+  const liveSeg = $('.seg-pill[data-seg="live"]');
+  if (liveSeg && state.user?.role !== 'admin') {
+    liveSeg.classList.toggle('hidden', cfg.liveRoomsEnabled === false);
+  }
 }
 
 function initAdmin() {
@@ -2267,6 +2313,32 @@ function initAdmin() {
       showToast(err.message, 'error');
     }
   });
+
+  if ($('#admin-app-config-form')) {
+    $('#admin-app-config-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const { appConfig } = await api('/api/admin/app-config', {
+          method: 'POST',
+          body: JSON.stringify({
+            latestApkVersion: $('#adm-cfg-version').value.trim(),
+            minSupportedVersion: $('#adm-cfg-min-version').value.trim(),
+            announcement: $('#adm-cfg-announcement').value.trim(),
+            supportEmail: $('#adm-cfg-support').value.trim(),
+            liveRoomsEnabled: $('#adm-cfg-live').checked,
+            registrationOpen: $('#adm-cfg-reg').checked,
+            forceUpdate: $('#adm-cfg-force').checked,
+            maintenanceMode: $('#adm-cfg-maint').checked
+          })
+        });
+        applyAppConfig(appConfig);
+        showToast('APK & App Settings saved and broadcast live!', 'success');
+        loadAdminOverview();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
 }
 
 /* ---------------- BOOTSTRAP ---------------- */
@@ -2283,6 +2355,21 @@ async function bootstrap() {
   initChats();
   initProfile();
   initModals();
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('mode') === 'admin') {
+    const adminBtn = $('#demo-admin-btn');
+    if (adminBtn) {
+      adminBtn.classList.remove('btn-ghost');
+      adminBtn.classList.add('btn-primary');
+      adminBtn.textContent = '🛡 Sign In to Admin Panel (admin@frndconnect.app)';
+    }
+  }
+
+  try {
+    const { appConfig } = await api('/api/app-config');
+    applyAppConfig(appConfig);
+  } catch {}
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
