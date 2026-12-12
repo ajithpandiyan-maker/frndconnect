@@ -295,7 +295,7 @@ function activateCall(call) {
 }
 
 function serveStatic(reqPath, res) {
-  const safePath = reqPath === '/' ? '/index.html' : reqPath;
+  const safePath = reqPath === '/' ? '/index.html' : reqPath === '/privacy' ? '/privacy.html' : reqPath;
   const resolved = path.normalize(path.join(PUBLIC_DIR, safePath));
   if (!resolved.startsWith(PUBLIC_DIR)) {
     res.writeHead(403);
@@ -336,6 +336,10 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true, app: 'FrndConnect', users: db.users.length });
   }
 
+  if (method === 'GET' && pathname === '/api/app-config') {
+    return sendJson(res, 200, { appConfig: db.appConfig || {} });
+  }
+
   // Auth: Demo Login (Male User, Female Listener, or Admin)
   if (method === 'POST' && pathname === '/api/auth/demo') {
     const body = await readJsonBody(req);
@@ -352,6 +356,9 @@ async function handleApi(req, res, urlObj) {
 
   // Auth: Register
   if (method === 'POST' && pathname === '/api/auth/register') {
+    if (db.appConfig && db.appConfig.registrationOpen === false) {
+      return sendJson(res, 403, { error: 'New signups are temporarily paused by Admin' });
+    }
     const body = await readJsonBody(req);
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
@@ -1213,6 +1220,7 @@ async function handleApi(req, res, urlObj) {
             listenerName: userMap.get(c.listenerId)?.name || c.listenerId
           })),
         liveStreams: liveNow,
+        appConfig: db.appConfig || {},
         transactions: db.transactions
           .slice()
           .sort((a, b) => b.createdAt - a.createdAt)
@@ -1351,6 +1359,23 @@ async function handleApi(req, res, urlObj) {
       saveStore(db);
       emitBroadcast('live_ended', { streamId: stream.id });
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/app-config') {
+      const body = await readJsonBody(req);
+      const cfg = db.appConfig || {};
+      if (body.latestApkVersion !== undefined) cfg.latestApkVersion = String(body.latestApkVersion).trim().slice(0, 20) || '2.4';
+      if (body.minSupportedVersion !== undefined) cfg.minSupportedVersion = String(body.minSupportedVersion).trim().slice(0, 20) || '2.0';
+      if (body.forceUpdate !== undefined) cfg.forceUpdate = Boolean(body.forceUpdate);
+      if (body.maintenanceMode !== undefined) cfg.maintenanceMode = Boolean(body.maintenanceMode);
+      if (body.announcement !== undefined) cfg.announcement = String(body.announcement).trim().slice(0, 240);
+      if (body.liveRoomsEnabled !== undefined) cfg.liveRoomsEnabled = Boolean(body.liveRoomsEnabled);
+      if (body.registrationOpen !== undefined) cfg.registrationOpen = Boolean(body.registrationOpen);
+      if (body.supportEmail !== undefined) cfg.supportEmail = String(body.supportEmail).trim().slice(0, 120) || 'support@frndconnect.app';
+      db.appConfig = cfg;
+      saveStore(db);
+      emitBroadcast('app_config', { appConfig: cfg });
+      return sendJson(res, 200, { appConfig: cfg });
     }
 
     const adminApprovePayout = pathname.match(/^\/api\/admin\/payouts\/([^/]+)\/approve$/);
