@@ -282,13 +282,15 @@ function syncUserUI() {
     $('#sidebar-wallet-label').textContent = 'Earned Coins';
     $('#sidebar-wallet-value').textContent = `💎 ${u.earnedCoins || 0}`;
     $('#quick-recharge-btn').classList.add('hidden');
-    $('#nav-wallet-label').textContent = 'Earnings';
+    if ($('#nav-wallet-label')) $('#nav-wallet-label').textContent = 'Earnings';
+    if ($('#profile-wallet-label')) $('#profile-wallet-label').textContent = 'Earnings & Payouts';
     $('#mobile-coin-count').textContent = u.earnedCoins || 0;
   } else {
     $('#sidebar-wallet-label').textContent = 'Coin Balance';
     $('#sidebar-wallet-value').textContent = `🪙 ${u.coins || 0}`;
     $('#quick-recharge-btn').classList.remove('hidden');
-    $('#nav-wallet-label').textContent = 'Coin Wallet';
+    if ($('#nav-wallet-label')) $('#nav-wallet-label').textContent = 'Coin Wallet';
+    if ($('#profile-wallet-label')) $('#profile-wallet-label').textContent = 'Coin Wallet';
     $('#mobile-coin-count').textContent = u.coins || 0;
   }
 }
@@ -557,10 +559,18 @@ function initNav() {
   });
   $('#sidebar-profile-pill').addEventListener('click', () => switchView('profile'));
   $('#mobile-wallet-btn').addEventListener('click', () => switchView('wallet'));
+  if ($('#profile-wallet-btn')) {
+    $('#profile-wallet-btn').addEventListener('click', () => switchView('wallet'));
+  }
+  $('#sidebar-wallet-box').addEventListener('click', (e) => {
+    if (!e.target.closest('#quick-recharge-btn')) switchView('wallet');
+  });
   $$('.seg-pill').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.seg));
   });
-  $('#parties-to-listeners-btn').addEventListener('click', () => switchView('listeners'));
+  $('#parties-to-listeners-btn').addEventListener('click', () => {
+    switchView(state.user?.role === 'listener' ? 'studio' : 'listeners');
+  });
   $('#parties-to-live-btn').addEventListener('click', () => switchView('live'));
 }
 
@@ -568,7 +578,7 @@ function updateDiscoverSegBar(viewName) {
   const bar = $('#discover-seg-bar');
   if (!bar) return;
   const role = state.user?.role;
-  const showBar = role && role !== 'admin' && ['listeners', 'live', 'parties'].includes(viewName);
+  const showBar = role && role !== 'admin' && ['listeners', 'studio', 'live', 'parties'].includes(viewName);
   bar.classList.toggle('hidden', !showBar);
   if (!showBar) return;
   $$('.seg-pill').forEach((pill) => {
@@ -577,14 +587,14 @@ function updateDiscoverSegBar(viewName) {
     pill.classList.toggle('hidden', !allowed);
     pill.classList.toggle('active', pill.dataset.seg === viewName);
   });
-  $$('.seg-divider').forEach((sep, idx) => {
-    sep.classList.toggle('hidden', role === 'listener' && idx === 0);
-  });
+  $$('.seg-divider').forEach((sep) => sep.classList.remove('hidden'));
 }
 
 function switchView(viewName) {
   state.activeView = viewName;
-  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === viewName));
+  const homeView = state.user?.role === 'listener' ? 'studio' : 'listeners';
+  const navView = ['listeners', 'studio', 'live', 'parties'].includes(viewName) ? homeView : viewName;
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === navView));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
   updateDiscoverSegBar(viewName);
   if (viewName === 'listeners') loadListeners();
