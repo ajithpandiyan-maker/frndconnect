@@ -147,6 +147,9 @@
             🛡 Open Admin Panel (admin@frndconnect.app)
           </button>
         </div>
+        <p class="muted small" style="text-align:center;margin:14px 0 0;">
+          <a href="/privacy" target="_blank" style="color:#f472b6;">Privacy Policy &amp; 18+ Community Guidelines</a>
+        </p>
       </div>
     </div>
   </section>
@@ -217,8 +220,13 @@
       <!-- MOBILE TOP BAR -->
       <div class="mobile-topbar">
         <div class="brand-logo"><span class="brand-icon">🎧</span><span>FrndConnect</span></div>
-        <button id="mobile-wallet-btn" class="wallet-chip">🪙 <span id="mobile-coin-count">500</span></button>
+        <div class="mobile-topbar-actions">
+          <button id="mobile-wallet-btn" class="wallet-chip">🪙 <span id="mobile-coin-count">500</span></button>
+          <button id="mobile-logout-btn" class="icon-btn" type="button" title="Sign Out" aria-label="Sign Out">⏻</button>
+        </div>
       </div>
+
+      <div id="app-announcement-banner" class="app-announcement hidden"></div>
 
       <!-- TOP SEGMENTED DISCOVER BAR -->
       <nav id="discover-seg-bar" class="discover-seg-bar hidden" aria-label="Section Switcher">
@@ -588,6 +596,7 @@
           <button class="admin-tab" data-admin-tab="live">🔴 Live & Calls</button>
           <button class="admin-tab" data-admin-tab="finance">💰 Revenue & Payouts</button>
           <button class="admin-tab" data-admin-tab="reports">🚩 Safety Reports</button>
+          <button class="admin-tab" data-admin-tab="app">📱 App & APK Control</button>
         </div>
 
         <div id="admin-panel-users" class="admin-tab-panel">
@@ -620,6 +629,38 @@
           <h3 style="margin:0 0 10px;">Safety & Abuse Reports</h3>
           <div id="admin-reports-list" class="admin-list"></div>
         </div>
+
+        <div id="admin-panel-app" class="admin-tab-panel hidden">
+          <form id="admin-app-config-form" class="glass-card panel-box">
+            <h3>📱 Mobile APK &amp; Platform Controls</h3>
+            <p class="muted small">Control live APK version notice, announcement banner, signups, and maintenance mode across all Android &amp; web users.</p>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-cfg-version">Latest APK Version</label>
+                <input id="adm-cfg-version" type="text" placeholder="2.4" required />
+              </div>
+              <div class="field">
+                <label for="adm-cfg-min-version">Minimum Supported Version</label>
+                <input id="adm-cfg-min-version" type="text" placeholder="2.0" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="adm-cfg-announcement">Live App Announcement Banner (optional)</label>
+              <input id="adm-cfg-announcement" type="text" maxlength="240" placeholder="e.g. Weekend 2x Bonus Coins live now!" />
+            </div>
+            <div class="field">
+              <label for="adm-cfg-support">Support Email (shown in Privacy &amp; Help)</label>
+              <input id="adm-cfg-support" type="email" placeholder="support@frndconnect.app" />
+            </div>
+            <div class="toggle-row">
+              <label class="check-pill"><input id="adm-cfg-live" type="checkbox" checked /> Live Rooms Enabled</label>
+              <label class="check-pill"><input id="adm-cfg-reg" type="checkbox" checked /> New Registrations Open</label>
+              <label class="check-pill"><input id="adm-cfg-force" type="checkbox" /> Force APK Update</label>
+              <label class="check-pill"><input id="adm-cfg-maint" type="checkbox" /> Maintenance Mode</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Save APK &amp; App Settings</button>
+          </form>
+        </div>
       </section>
 
       <!-- MY PROFILE VIEW -->
@@ -631,6 +672,7 @@
           </div>
           <div class="header-actions">
             <button id="profile-wallet-btn" type="button" class="btn btn-surface btn-sm">🪙 <span id="profile-wallet-label">Coin Wallet</span></button>
+            <button id="profile-logout-btn" type="button" class="btn btn-danger btn-sm">Sign Out</button>
           </div>
         </header>
 
