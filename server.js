@@ -337,7 +337,22 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (method === 'GET' && pathname === '/api/app-config') {
-    return sendJson(res, 200, { appConfig: db.appConfig || {} });
+    return sendJson(res, 200, {
+      appConfig: db.appConfig || {},
+      pricingConfig: db.pricingConfig || {},
+      promos: (db.promos || []).filter((p) => p.active),
+      coinPacks: db.coinPacks || COIN_PACKS
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/config') {
+    return sendJson(res, 200, {
+      ok: true,
+      settings: db.pricingConfig || {},
+      appConfig: db.appConfig || {},
+      promos: (db.promos || []).filter((p) => p.active),
+      coinPacks: db.coinPacks || COIN_PACKS
+    });
   }
 
   // Auth: Demo Login (Male User, Female Listener, or Admin)
@@ -613,18 +628,34 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, {
       coins: me.coins || 0,
       earnedCoins: me.earnedCoins || 0,
-      packs: COIN_PACKS,
+      packs: db.coinPacks || COIN_PACKS,
+      promos: (db.promos || []).filter((p) => p.active),
+      pricingConfig: db.pricingConfig || {},
       transactions: txs
     });
   }
 
   if (method === 'POST' && pathname === '/api/wallet/recharge') {
     const body = await readJsonBody(req);
-    const pack = COIN_PACKS.find((p) => p.id === body.packId);
+    const packsList = db.coinPacks || COIN_PACKS;
+    const pack = packsList.find((p) => p.id === body.packId);
     if (!pack) return sendJson(res, 400, { error: 'Invalid coin pack selected' });
 
     const bonusNum = pack.bonus ? Number(String(pack.bonus).replace(/\D/g, '')) : 0;
-    const totalAdded = pack.coins + bonusNum;
+    let promoBonus = 0;
+    let promoUsed = '';
+    const rawCode = String(body.promoCode || '').trim().toUpperCase();
+    if (rawCode) {
+      const promo = (db.promos || []).find((p) => p.active && p.code.toUpperCase() === rawCode);
+      if (!promo) return sendJson(res, 400, { error: 'Invalid or inactive promo code' });
+      if (Number(pack.priceInr) < Number(promo.minPriceInr || 0)) {
+        return sendJson(res, 400, { error: `Promo ${promo.code} requires minimum ₹${promo.minPriceInr} pack` });
+      }
+      promoBonus = Number(promo.bonusCoins || 0);
+      promoUsed = promo.code;
+    }
+
+    const totalAdded = Number(pack.coins) + bonusNum + promoBonus;
     me.coins = (me.coins || 0) + totalAdded;
 
     const tx = {
@@ -632,30 +663,36 @@ async function handleApi(req, res, urlObj) {
       userId: me.id,
       type: 'recharge',
       amount: totalAdded,
-      priceInr: pack.priceInr,
-      label: `Recharged ${pack.coins} Coins${bonusNum ? ` (+${bonusNum} Bonus)` : ''} · ₹${pack.priceInr}`,
+      priceInr: Number(pack.priceInr),
+      label: `Recharged ${pack.coins} Coins${bonusNum ? ` (+${bonusNum} Bonus)` : ''}${promoBonus ? ` (+${promoBonus} ${promoUsed})` : ''} · ₹${pack.priceInr}`,
       createdAt: Date.now()
     };
     db.transactions.push(tx);
     saveStore(db);
-    return sendJson(res, 200, { coins: me.coins, transaction: tx });
+    return sendJson(res, 200, { coins: me.coins, transaction: tx, promoBonus });
   }
 
   if (method === 'POST' && pathname === '/api/wallet/payout') {
     if (me.role !== 'listener') return sendJson(res, 403, { error: 'Only listeners can request payouts' });
     const body = await readJsonBody(req);
+    const cfg = db.pricingConfig || {};
+    const minPayout = Math.max(50, Number(cfg.minPayoutCoins || 100));
+    const commPct = Math.min(50, Math.max(0, Number(cfg.platformCommissionPct ?? 20)));
+    const coinVal = Math.max(0.5, Number(cfg.coinValueInr || 1));
     const amount = Number(body.coins || me.earnedCoins || 0);
-    if (amount < 100 || amount > (me.earnedCoins || 0)) {
-      return sendJson(res, 400, { error: 'Minimum payout is 100 earned coins and cannot exceed balance' });
+    if (amount < minPayout || amount > (me.earnedCoins || 0)) {
+      return sendJson(res, 400, { error: `Minimum payout is ${minPayout} earned coins and cannot exceed balance` });
     }
     me.earnedCoins -= amount;
+    const inrAmount = Math.round(amount * coinVal * ((100 - commPct) / 100));
     const tx = {
       id: `tx_${crypto.randomUUID().slice(0, 8)}`,
       userId: me.id,
       type: 'payout',
       payoutStatus: 'pending',
       amount: -amount,
-      label: `Payout Requested (${amount} Coins → ₹${Math.round(amount * 0.8)})`,
+      payoutInr: inrAmount,
+      label: `Payout Requested (${amount} Coins → ₹${inrAmount})`,
       createdAt: Date.now()
     };
     db.transactions.push(tx);
@@ -1192,6 +1229,9 @@ async function handleApi(req, res, urlObj) {
       const totalCallCoins = db.calls.reduce((sum, c) => sum + Number(c.coinsCharged || 0), 0);
       const openReports = (db.reports || []).filter((r) => r.status !== 'resolved');
       const payouts = db.transactions.filter((t) => t.type === 'payout');
+      const openTickets = (db.supportTickets || []).filter((t) => t.status !== 'resolved');
+      const commPct = Number(db.pricingConfig?.platformCommissionPct ?? 20);
+      const platformShareInr = Math.round(totalRevenueInr * (commPct / 100));
 
       const userMap = new Map(db.users.map((u) => [u.id, u]));
       return sendJson(res, 200, {
@@ -1203,9 +1243,11 @@ async function handleApi(req, res, urlObj) {
           totalCalls: db.calls.length,
           liveNow: liveNow.length,
           totalRevenueInr,
+          platformShareInr,
           totalCallCoins,
           openReports: openReports.length,
-          pendingPayouts: payouts.filter((p) => p.payoutStatus !== 'paid').length
+          openTickets: openTickets.length,
+          pendingPayouts: payouts.filter((p) => p.payoutStatus !== 'paid' && p.payoutStatus !== 'rejected').length
         },
         users: usersList
           .map((u) => sanitizeUser(u, true))
@@ -1221,6 +1263,12 @@ async function handleApi(req, res, urlObj) {
           })),
         liveStreams: liveNow,
         appConfig: db.appConfig || {},
+        pricingConfig: db.pricingConfig || {},
+        coinPacks: db.coinPacks || COIN_PACKS,
+        promos: db.promos || [],
+        supportTickets: (db.supportTickets || [])
+          .slice()
+          .sort((a, b) => b.createdAt - a.createdAt),
         transactions: db.transactions
           .slice()
           .sort((a, b) => b.createdAt - a.createdAt)
@@ -1323,6 +1371,30 @@ async function handleApi(req, res, urlObj) {
           emitEvent(target.id, 'wallet_update', { coins: target.coins });
         }
       }
+      if (body.name !== undefined) {
+        const cleanName = String(body.name).trim().slice(0, 40);
+        if (cleanName) target.name = cleanName;
+      }
+      if (body.age !== undefined) target.age = Math.max(18, Math.min(99, Number(body.age)));
+      if (body.city !== undefined) target.city = String(body.city).trim().slice(0, 40);
+      if (body.bio !== undefined) target.bio = String(body.bio).trim().slice(0, 400);
+      if (body.coins !== undefined && !Number.isNaN(Number(body.coins))) {
+        const newCoins = Math.max(0, Math.round(Number(body.coins)));
+        const diff = newCoins - (target.coins || 0);
+        target.coins = newCoins;
+        if (diff !== 0) {
+          db.transactions.push({
+            id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+            userId: target.id,
+            type: 'recharge',
+            amount: diff,
+            priceInr: 0,
+            label: `Admin Set Balance (${newCoins} Coins)`,
+            createdAt: Date.now()
+          });
+          emitEvent(target.id, 'wallet_update', { coins: target.coins });
+        }
+      }
       if (body.audioRate !== undefined && target.role === 'listener') {
         target.audioRate = Math.max(5, Number(body.audioRate));
       }
@@ -1364,7 +1436,7 @@ async function handleApi(req, res, urlObj) {
     if (method === 'POST' && pathname === '/api/admin/app-config') {
       const body = await readJsonBody(req);
       const cfg = db.appConfig || {};
-      if (body.latestApkVersion !== undefined) cfg.latestApkVersion = String(body.latestApkVersion).trim().slice(0, 20) || '2.4';
+      if (body.latestApkVersion !== undefined) cfg.latestApkVersion = String(body.latestApkVersion).trim().slice(0, 20) || '2.5';
       if (body.minSupportedVersion !== undefined) cfg.minSupportedVersion = String(body.minSupportedVersion).trim().slice(0, 20) || '2.0';
       if (body.forceUpdate !== undefined) cfg.forceUpdate = Boolean(body.forceUpdate);
       if (body.maintenanceMode !== undefined) cfg.maintenanceMode = Boolean(body.maintenanceMode);
@@ -1373,9 +1445,129 @@ async function handleApi(req, res, urlObj) {
       if (body.registrationOpen !== undefined) cfg.registrationOpen = Boolean(body.registrationOpen);
       if (body.supportEmail !== undefined) cfg.supportEmail = String(body.supportEmail).trim().slice(0, 120) || 'support@frndconnect.app';
       db.appConfig = cfg;
+
+      const pcfg = db.pricingConfig || {};
+      if (body.entityName !== undefined) pcfg.entityName = String(body.entityName).trim().slice(0, 120) || pcfg.entityName;
+      if (body.grievanceOfficer !== undefined) pcfg.grievanceOfficer = String(body.grievanceOfficer).trim().slice(0, 100) || pcfg.grievanceOfficer;
+      if (body.grievancePhone !== undefined) pcfg.grievancePhone = String(body.grievancePhone).trim().slice(0, 40) || pcfg.grievancePhone;
+      if (body.officeAddress !== undefined) pcfg.officeAddress = String(body.officeAddress).trim().slice(0, 200) || pcfg.officeAddress;
+      if (body.supportEmail !== undefined) pcfg.grievanceEmail = cfg.supportEmail;
+      db.pricingConfig = pcfg;
+
       saveStore(db);
-      emitBroadcast('app_config', { appConfig: cfg });
-      return sendJson(res, 200, { appConfig: cfg });
+      emitBroadcast('app_config', { appConfig: cfg, pricingConfig: pcfg });
+      return sendJson(res, 200, { appConfig: cfg, pricingConfig: pcfg });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/pricing') {
+      const body = await readJsonBody(req);
+      const pcfg = db.pricingConfig || {};
+      if (body.platformCommissionPct !== undefined) pcfg.platformCommissionPct = Math.min(50, Math.max(0, Number(body.platformCommissionPct)));
+      if (body.minAudioRate !== undefined) pcfg.minAudioRate = Math.max(5, Number(body.minAudioRate));
+      if (body.minVideoRate !== undefined) pcfg.minVideoRate = Math.max(10, Number(body.minVideoRate));
+      if (body.minPayoutCoins !== undefined) pcfg.minPayoutCoins = Math.max(50, Number(body.minPayoutCoins));
+      if (body.coinValueInr !== undefined) pcfg.coinValueInr = Math.max(0.5, Math.min(10, Number(body.coinValueInr)));
+      db.pricingConfig = pcfg;
+
+      if (Array.isArray(body.coinPacks) && body.coinPacks.length) {
+        db.coinPacks = body.coinPacks.map((p, idx) => ({
+          id: String(p.id || `pack_${idx + 1}`),
+          coins: Math.max(10, Number(p.coins || 100)),
+          priceInr: Math.max(10, Number(p.priceInr || 49)),
+          tag: String(p.tag || 'Pack').slice(0, 24),
+          bonus: String(p.bonus || '').slice(0, 24)
+        }));
+      }
+      saveStore(db);
+      emitBroadcast('app_config', { appConfig: db.appConfig, pricingConfig: pcfg, coinPacks: db.coinPacks });
+      return sendJson(res, 200, { pricingConfig: pcfg, coinPacks: db.coinPacks });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/promos') {
+      const body = await readJsonBody(req);
+      const code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const title = String(body.title || '').trim() || `${code} Bonus`;
+      const bonusCoins = Math.max(5, Number(body.bonusCoins || 50));
+      const minPriceInr = Math.max(0, Number(body.minPriceInr || 49));
+      if (!code || code.length < 3) return sendJson(res, 400, { error: 'Promo code must be 3+ letters/digits' });
+      if ((db.promos || []).some((p) => p.code.toUpperCase() === code)) {
+        return sendJson(res, 409, { error: 'Promo code already exists' });
+      }
+      const promo = {
+        id: `promo_${crypto.randomUUID().slice(0, 8)}`,
+        code,
+        title: title.slice(0, 80),
+        bonusCoins,
+        minPriceInr,
+        active: true,
+        createdAt: Date.now()
+      };
+      if (!Array.isArray(db.promos)) db.promos = [];
+      db.promos.unshift(promo);
+      saveStore(db);
+      emitBroadcast('app_config', { promos: db.promos.filter((p) => p.active) });
+      return sendJson(res, 201, { promo });
+    }
+
+    const adminPromoToggle = pathname.match(/^\/api\/admin\/promos\/([^/]+)\/toggle$/);
+    if (adminPromoToggle && method === 'POST') {
+      const p = (db.promos || []).find((x) => x.id === adminPromoToggle[1]);
+      if (!p) return sendJson(res, 404, { error: 'Promo not found' });
+      p.active = !p.active;
+      saveStore(db);
+      emitBroadcast('app_config', { promos: db.promos.filter((x) => x.active) });
+      return sendJson(res, 200, { promo: p });
+    }
+
+    const adminPromoDel = pathname.match(/^\/api\/admin\/promos\/([^/]+)$/);
+    if (adminPromoDel && method === 'DELETE') {
+      const idx = (db.promos || []).findIndex((x) => x.id === adminPromoDel[1]);
+      if (idx === -1) return sendJson(res, 404, { error: 'Promo not found' });
+      db.promos.splice(idx, 1);
+      saveStore(db);
+      emitBroadcast('app_config', { promos: db.promos.filter((x) => x.active) });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const adminEndCall = pathname.match(/^\/api\/admin\/calls\/([^/]+)\/end$/);
+    if (adminEndCall && method === 'POST') {
+      const call = db.calls.find((c) => c.id === adminEndCall[1]);
+      if (!call) return sendJson(res, 404, { error: 'Call not found' });
+      if (call.status === 'active' || call.status === 'ringing') {
+        const ended = endCallRecord(call, 'ended_by_admin');
+        return sendJson(res, 200, { call: ended });
+      }
+      return sendJson(res, 200, { call });
+    }
+
+    const adminRejectPayout = pathname.match(/^\/api\/admin\/payouts\/([^/]+)\/reject$/);
+    if (adminRejectPayout && method === 'POST') {
+      const tx = db.transactions.find((t) => t.id === adminRejectPayout[1] && t.type === 'payout');
+      if (!tx) return sendJson(res, 404, { error: 'Payout not found' });
+      if (tx.payoutStatus === 'pending') {
+        tx.payoutStatus = 'rejected';
+        const listener = db.users.find((u) => u.id === tx.userId);
+        const refundAmt = Math.abs(Number(tx.amount || 0));
+        if (listener && refundAmt > 0) {
+          listener.earnedCoins = (listener.earnedCoins || 0) + refundAmt;
+          emitEvent(listener.id, 'wallet_update', { earnedCoins: listener.earnedCoins });
+        }
+        saveStore(db);
+      }
+      return sendJson(res, 200, { transaction: tx });
+    }
+
+    const adminSupportResolve = pathname.match(/^\/api\/admin\/support\/([^/]+)\/resolve$/);
+    if (adminSupportResolve && method === 'POST') {
+      const ticket = (db.supportTickets || []).find((t) => t.id === adminSupportResolve[1]);
+      if (!ticket) return sendJson(res, 404, { error: 'Support ticket not found' });
+      const body = await readJsonBody(req);
+      ticket.status = 'resolved';
+      ticket.adminReply = String(body.reply || 'Resolved by Admin Support Desk.').trim().slice(0, 300);
+      ticket.resolvedAt = Date.now();
+      saveStore(db);
+      emitEvent(ticket.userId, 'support_update', { ticket });
+      return sendJson(res, 200, { ticket });
     }
 
     const adminApprovePayout = pathname.match(/^\/api\/admin\/payouts\/([^/]+)\/approve$/);
@@ -1407,6 +1599,36 @@ async function handleApi(req, res, urlObj) {
       saveStore(db);
       return sendJson(res, 200, { report: rep });
     }
+  }
+
+  // Support & Help Tickets (like Smokz Grievance / Help Desk)
+  if (method === 'GET' && pathname === '/api/support') {
+    const mine = (db.supportTickets || [])
+      .filter((t) => t.userId === me.id)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return sendJson(res, 200, { tickets: mine });
+  }
+
+  if (method === 'POST' && pathname === '/api/support') {
+    const body = await readJsonBody(req);
+    const subject = String(body.subject || '').trim().slice(0, 160);
+    const message = String(body.message || subject).trim().slice(0, 500);
+    if (!subject) return sendJson(res, 400, { error: 'Please enter a support subject' });
+    const ticket = {
+      id: `SUP-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      userId: me.id,
+      userName: me.name,
+      userRole: me.role,
+      subject,
+      message,
+      status: 'open',
+      adminReply: '',
+      createdAt: Date.now()
+    };
+    if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+    db.supportTickets.unshift(ticket);
+    saveStore(db);
+    return sendJson(res, 201, { ok: true, ticket });
   }
 
   // Safety: Report & Block
