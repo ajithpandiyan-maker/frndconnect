@@ -338,7 +338,16 @@ function connectRealtime() {
   es.addEventListener('app_config', (ev) => {
     try {
       const { appConfig } = JSON.parse(ev.data);
-      applyAppConfig(appConfig);
+      if (appConfig) applyAppConfig(appConfig);
+      loadWallet().catch(() => {});
+    } catch {}
+  });
+
+  es.addEventListener('support_update', (ev) => {
+    try {
+      const { ticket } = JSON.parse(ev.data);
+      showToast(`Support Ticket ${ticket.id} resolved: ${ticket.adminReply}`, 'success');
+      if (typeof loadMySupportTickets === 'function') loadMySupportTickets();
     } catch {}
   });
 
@@ -905,7 +914,7 @@ async function loadWallet() {
   renderWallet();
 }
 
-function renderPackCards(container, packs) {
+function renderPackCards(container, packs, promoInputSel = '#wallet-promo-input') {
   container.innerHTML = packs.map((p) => `
     <div class="pack-card ${p.tag === 'Popular' || p.tag === 'Best Value' ? 'popular' : ''}">
       <span class="pack-tag">${esc(p.tag)}</span>
@@ -918,9 +927,11 @@ function renderPackCards(container, packs) {
   container.querySelectorAll('[data-pack]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       try {
+        const promoEl = $(promoInputSel) || $('#wallet-promo-input');
+        const promoCode = promoEl ? promoEl.value.trim().toUpperCase() : '';
         const res = await api('/api/wallet/recharge', {
           method: 'POST',
-          body: JSON.stringify({ packId: btn.dataset.pack })
+          body: JSON.stringify({ packId: btn.dataset.pack, promoCode })
         });
         state.user.coins = res.coins;
         syncUserUI();
@@ -948,10 +959,23 @@ function renderWallet() {
   $('#recharge-packs-section').classList.toggle('hidden', isListener);
   $('#listener-payout-wrap').classList.toggle('hidden', !isListener);
 
-  if (!isListener) {
-    renderPackCards($('#coin-packs-grid'), state.wallet.packs || []);
+  const promoHint = $('#wallet-promos-hint');
+  if (promoHint) {
+    const promos = state.wallet.promos || [];
+    promoHint.innerHTML = promos.map((pr) => `<button type="button" class="chip lang promo-chip-btn" data-code="${esc(pr.code)}">🎁 ${esc(pr.code)}: +${pr.bonusCoins} 🪙 (Min ₹${pr.minPriceInr})</button>`).join('');
+    promoHint.querySelectorAll('.promo-chip-btn').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        if ($('#wallet-promo-input')) $('#wallet-promo-input').value = chip.dataset.code;
+        if ($('#modal-promo-input')) $('#modal-promo-input').value = chip.dataset.code;
+        showToast(`Applied promo ${chip.dataset.code} — pick a pack below!`, 'info');
+      });
+    });
   }
-  renderPackCards($('#modal-packs-grid'), state.wallet.packs || []);
+
+  if (!isListener) {
+    renderPackCards($('#coin-packs-grid'), state.wallet.packs || [], '#wallet-promo-input');
+  }
+  renderPackCards($('#modal-packs-grid'), state.wallet.packs || [], '#modal-promo-input');
 
   const txList = $('#transactions-list');
   const txs = state.wallet.transactions || [];
@@ -974,7 +998,7 @@ function renderWallet() {
 
 function initWallet() {
   const openRecharge = () => {
-    renderPackCards($('#modal-packs-grid'), state.wallet.packs || []);
+    renderPackCards($('#modal-packs-grid'), state.wallet.packs || [], '#modal-promo-input');
     $('#recharge-modal').classList.remove('hidden');
   };
   $('#quick-recharge-btn').addEventListener('click', openRecharge);
@@ -1653,6 +1677,27 @@ function populateProfileEditor() {
   };
   renderChips($('#lang-picker'), ALL_LANGUAGES, state.editingLangs);
   renderChips($('#topic-picker'), ALL_TOPICS, state.editingTopics);
+  loadMySupportTickets().catch(() => {});
+}
+
+async function loadMySupportTickets() {
+  const box = $('#my-support-list');
+  if (!box || !state.user || state.user.role === 'admin') return;
+  try {
+    const { tickets } = await api('/api/support');
+    box.innerHTML = (tickets || []).length
+      ? tickets.map((t) => `
+        <div class="tx-row">
+          <div>
+            <strong>#${esc(t.id)} · ${esc(t.subject)}</strong>
+            <div class="muted small">${new Date(t.createdAt).toLocaleString()} · Status: <strong>${esc(t.status)}</strong></div>
+            ${t.adminReply ? `<div class="small" style="color:var(--online);margin-top:3px;">Admin: ${esc(t.adminReply)}</div>` : ''}
+          </div>
+          <span class="role-badge">${esc(t.status)}</span>
+        </div>
+      `).join('')
+      : '<div class="muted small">No support tickets submitted yet.</div>';
+  } catch {}
 }
 
 function initProfile() {
@@ -1699,6 +1744,26 @@ function initProfile() {
       showToast(err.message, 'error');
     }
   });
+
+  if ($('#support-form')) {
+    $('#support-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = $('#support-subject');
+      const subject = input.value.trim();
+      if (!subject) return;
+      try {
+        const res = await api('/api/support', {
+          method: 'POST',
+          body: JSON.stringify({ subject })
+        });
+        input.value = '';
+        showToast(`Support Ticket ${res.ticket.id} submitted!`, 'success');
+        loadMySupportTickets();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
 }
 
 function initModals() {
@@ -2069,22 +2134,38 @@ async function loadAdminOverview() {
 
 function renderAdminDashboard() {
   if (!adminDataCache) return;
-  const { stats, users, calls, liveStreams, transactions, reports } = adminDataCache;
+  const {
+    stats,
+    users = [],
+    calls = [],
+    liveStreams = [],
+    transactions = [],
+    reports = [],
+    supportTickets = [],
+    promos = [],
+    coinPacks = [],
+    pricingConfig = {}
+  } = adminDataCache;
 
   $('#admin-kpi-grid').innerHTML = `
     <div class="glass-card admin-kpi-card"><span class="muted small">Male Users</span><strong>👨 ${stats.totalUsers}</strong></div>
     <div class="glass-card admin-kpi-card"><span class="muted small">Female Listeners</span><strong>👩 ${stats.totalListeners} <span class="small muted">(${stats.onlineListeners} online)</span></strong></div>
-    <div class="glass-card admin-kpi-card"><span class="muted small">Active Live Rooms</span><strong>🔴 ${stats.liveNow}</strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Active Live / Calls</span><strong>🔴 ${stats.liveNow} · 📞 ${stats.activeCalls || 0}</strong></div>
     <div class="glass-card admin-kpi-card"><span class="muted small">Total Calls</span><strong>📞 ${stats.totalCalls}</strong></div>
-    <div class="glass-card admin-kpi-card"><span class="muted small">Recharge Revenue</span><strong style="color:var(--online);">₹${stats.totalRevenueInr}</strong></div>
-    <div class="glass-card admin-kpi-card"><span class="muted small">Open Reports</span><strong style="color:${stats.openReports ? '#f87171' : 'var(--text)'};">🚩 ${stats.openReports}</strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Revenue (Platform)</span><strong style="color:var(--online);">₹${stats.totalRevenueInr} <span class="small muted">(₹${stats.platformShareInr || 0})</span></strong></div>
+    <div class="glass-card admin-kpi-card"><span class="muted small">Open Reports / Tickets</span><strong style="color:${(stats.openReports + (stats.openTickets || 0)) ? '#f87171' : 'var(--text)'};">🚩 ${stats.openReports} · 🎧 ${stats.openTickets || 0}</strong></div>
   `;
 
   // Users & Listeners list
   const q = ($('#admin-user-search').value || '').trim().toLowerCase();
   const roleFilter = $('#admin-role-filter').value;
   const filteredUsers = users
-    .filter((u) => !roleFilter || u.role === roleFilter)
+    .filter((u) => {
+      if (!roleFilter) return true;
+      if (roleFilter === 'suspended') return !!u.suspended;
+      if (roleFilter === 'unverified') return !u.verified;
+      return u.role === roleFilter;
+    })
     .filter((u) => !q || u.name.toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q) || (u.city || '').toLowerCase().includes(q));
 
   $('#admin-users-list').innerHTML = filteredUsers.map((u) => `
@@ -2108,6 +2189,7 @@ function renderAdminDashboard() {
       </div>
       <div class="admin-actions">
         ${u.role === 'user' ? `<button type="button" class="btn btn-surface btn-sm" data-adm-coins="${esc(u.id)}">+100 🪙</button>` : ''}
+        <button type="button" class="btn btn-surface btn-sm" data-adm-edit="${esc(u.id)}">✏️ Edit</button>
         <button type="button" class="btn btn-surface btn-sm" data-adm-verify="${esc(u.id)}" data-val="${u.verified ? '0' : '1'}">${u.verified ? 'Unverify' : '✓ Verify'}</button>
         <button type="button" class="btn ${u.suspended ? 'btn-like' : 'btn-surface'} btn-sm" data-adm-suspend="${esc(u.id)}" data-val="${u.suspended ? '0' : '1'}">${u.suspended ? 'Activate' : 'Suspend'}</button>
         <button type="button" class="btn btn-danger btn-sm" data-adm-del="${esc(u.id)}">Delete</button>
@@ -2121,6 +2203,25 @@ function renderAdminDashboard() {
       await api(`/api/admin/users/${b.dataset.admCoins}/update`, { method: 'POST', body: JSON.stringify({ addCoins: 100 }) });
       showToast('+100 Coins credited!', 'success');
       loadAdminOverview();
+    };
+  });
+  $$('[data-adm-edit]').forEach((b) => {
+    b.onclick = () => {
+      const target = users.find((x) => x.id === b.dataset.admEdit);
+      if (!target) return;
+      $('#adm-edit-id').value = target.id;
+      $('#adm-edit-title').textContent = `✏️ Edit ${target.name}`;
+      $('#adm-edit-name').value = target.name || '';
+      $('#adm-edit-age').value = target.age || 24;
+      $('#adm-edit-city').value = target.city || '';
+      $('#adm-edit-bio').value = target.bio || '';
+      $('#adm-edit-coins-wrap').classList.toggle('hidden', target.role === 'listener');
+      $('#adm-edit-coins').value = target.coins || 0;
+      $('#adm-edit-listener-fields').classList.toggle('hidden', target.role !== 'listener');
+      $('#adm-edit-audio').value = target.audioRate || 15;
+      $('#adm-edit-video').value = target.videoRate || 30;
+      $('#adm-edit-status').value = target.status || 'online';
+      $('#admin-edit-user-modal').classList.remove('hidden');
     };
   });
   $$('[data-adm-verify]').forEach((b) => {
@@ -2170,15 +2271,90 @@ function renderAdminDashboard() {
       <div class="glass-card admin-row">
         <div>
           <strong>${c.type === 'video' ? '📹' : '📞'} ${esc(c.callerName)} → ${esc(c.listenerName)}</strong>
-          <div class="muted small">${formatDuration(c.durationSec || 0)} · ${new Date(c.startedAt).toLocaleString()} · Status: ${esc(c.status)}</div>
+          <div class="muted small">${formatDuration(c.durationSec || 0)} · ${new Date(c.startedAt).toLocaleString()} · Status: <strong>${esc(c.status)}</strong></div>
         </div>
-        <strong style="color:var(--gold);">🪙 ${c.coinsCharged || 0}</strong>
+        <div class="admin-actions">
+          <strong style="color:var(--gold);">🪙 ${c.coinsCharged || 0}</strong>
+          ${(c.status === 'active' || c.status === 'ringing')
+            ? `<button type="button" class="btn btn-danger btn-sm" data-adm-end-call="${esc(c.id)}">Force End</button>`
+            : ''}
+        </div>
       </div>
     `).join('')
     : '<div class="muted small">No calls recorded yet.</div>';
 
-  // Payouts & Transactions
+  $$('[data-adm-end-call]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/calls/${b.dataset.admEndCall}/end`, { method: 'POST' });
+      showToast('Call terminated by Admin', 'info');
+      loadAdminOverview();
+    };
+  });
+
+  // Pricing & Promos tab
+  if ($('#adm-prc-comm')) {
+    $('#adm-prc-comm').value = pricingConfig.platformCommissionPct ?? 20;
+    $('#adm-prc-coin-val').value = pricingConfig.coinValueInr ?? 1;
+    $('#adm-prc-min-audio').value = pricingConfig.minAudioRate ?? 10;
+    $('#adm-prc-min-video').value = pricingConfig.minVideoRate ?? 20;
+    $('#adm-prc-min-payout').value = pricingConfig.minPayoutCoins ?? 100;
+  }
+  if ($('#admin-packs-editor')) {
+    $('#admin-packs-editor').innerHTML = coinPacks.map((pk, idx) => `
+      <div class="admin-pack-edit-row" data-pack-idx="${idx}" data-pack-id="${esc(pk.id)}">
+        <div class="field"><label>Coins</label><input type="number" min="10" class="adm-pk-coins" value="${pk.coins}" /></div>
+        <div class="field"><label>Price (₹)</label><input type="number" min="10" class="adm-pk-price" value="${pk.priceInr}" /></div>
+        <div class="field"><label>Tag</label><input type="text" class="adm-pk-tag" value="${esc(pk.tag || '')}" /></div>
+        <div class="field"><label>Bonus Label</label><input type="text" class="adm-pk-bonus" value="${esc(pk.bonus || '')}" placeholder="+50 Bonus" /></div>
+      </div>
+    `).join('');
+  }
+  if ($('#admin-promos-list')) {
+    $('#admin-promos-list').innerHTML = promos.length
+      ? promos.map((pr) => `
+        <div class="glass-card admin-row">
+          <div>
+            <strong>🎁 ${esc(pr.code)}</strong> <span class="role-badge ${pr.active ? '' : 'suspended'}">${pr.active ? 'Active' : 'Paused'}</span>
+            <div class="muted small">${esc(pr.title)} · +${pr.bonusCoins} 🪙 · Min Pack ₹${pr.minPriceInr}</div>
+          </div>
+          <div class="admin-actions">
+            <button type="button" class="btn btn-surface btn-sm" data-adm-promo-toggle="${esc(pr.id)}">${pr.active ? 'Pause' : 'Activate'}</button>
+            <button type="button" class="btn btn-danger btn-sm" data-adm-promo-del="${esc(pr.id)}">Delete</button>
+          </div>
+        </div>
+      `).join('')
+      : '<div class="muted small">No promo codes created yet.</div>';
+
+    $$('[data-adm-promo-toggle]').forEach((b) => {
+      b.onclick = async () => {
+        await api(`/api/admin/promos/${b.dataset.admPromoToggle}/toggle`, { method: 'POST' });
+        loadAdminOverview();
+      };
+    });
+    $$('[data-adm-promo-del]').forEach((b) => {
+      b.onclick = async () => {
+        await api(`/api/admin/promos/${b.dataset.admPromoDel}`, { method: 'DELETE' });
+        showToast('Promo code deleted', 'info');
+        loadAdminOverview();
+      };
+    });
+  }
+
+  // Revenue Summary & Payouts
   const payouts = transactions.filter((t) => t.type === 'payout');
+  const paidCount = payouts.filter((p) => p.payoutStatus === 'paid').length;
+  if ($('#admin-finance-summary')) {
+    $('#admin-finance-summary').innerHTML = `
+      <h3 style="margin:0 0 8px;">📊 Revenue &amp; Commission Breakdown</h3>
+      <div class="studio-stats-row" style="margin:0;">
+        <div class="stat-box"><span class="muted small">Gross Recharge</span><strong style="color:var(--online);">₹${stats.totalRevenueInr}</strong></div>
+        <div class="stat-box"><span class="muted small">Platform Share (${pricingConfig.platformCommissionPct ?? 20}%)</span><strong style="color:#f472b6;">₹${stats.platformShareInr || 0}</strong></div>
+        <div class="stat-box"><span class="muted small">Call Coins Billed</span><strong style="color:var(--gold);">🪙 ${stats.totalCallCoins}</strong></div>
+        <div class="stat-box"><span class="muted small">Payouts Pending / Paid</span><strong>${stats.pendingPayouts || 0} / ${paidCount}</strong></div>
+      </div>
+    `;
+  }
+
   $('#admin-payouts-list').innerHTML = payouts.length
     ? payouts.map((p) => `
       <div class="glass-card admin-row">
@@ -2186,9 +2362,14 @@ function renderAdminDashboard() {
           <strong>${esc(p.userName)} — ${esc(p.label)}</strong>
           <div class="muted small">${new Date(p.createdAt).toLocaleString()} · Status: <strong>${esc(p.payoutStatus || 'pending')}</strong></div>
         </div>
-        ${p.payoutStatus === 'paid'
-          ? '<span class="role-badge" style="color:var(--online);">✓ Paid</span>'
-          : `<button type="button" class="btn btn-like btn-sm" data-adm-payout="${esc(p.id)}">Mark Paid</button>`}
+        <div class="admin-actions">
+          ${p.payoutStatus === 'paid'
+            ? '<span class="role-badge" style="color:var(--online);">✓ Paid</span>'
+            : p.payoutStatus === 'rejected'
+              ? '<span class="role-badge suspended">Rejected & Refunded</span>'
+              : `<button type="button" class="btn btn-like btn-sm" data-adm-payout="${esc(p.id)}">✓ Mark Paid</button>
+                 <button type="button" class="btn btn-danger btn-sm" data-adm-payout-rej="${esc(p.id)}">✕ Reject & Refund</button>`}
+        </div>
       </div>
     `).join('')
     : '<div class="muted small">No payout requests yet.</div>';
@@ -2197,6 +2378,13 @@ function renderAdminDashboard() {
     b.onclick = async () => {
       await api(`/api/admin/payouts/${b.dataset.admPayout}/approve`, { method: 'POST' });
       showToast('Payout marked as paid!', 'success');
+      loadAdminOverview();
+    };
+  });
+  $$('[data-adm-payout-rej]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/admin/payouts/${b.dataset.admPayoutRej}/reject`, { method: 'POST' });
+      showToast('Payout rejected and coins refunded!', 'info');
       loadAdminOverview();
     };
   });
@@ -2210,6 +2398,42 @@ function renderAdminDashboard() {
       <span class="tx-amt ${t.amount >= 0 ? 'pos' : 'neg'}">${t.amount >= 0 ? `+${t.amount}` : t.amount} 🪙</span>
     </div>
   `).join('');
+
+  // Support & Help Tickets
+  if ($('#admin-support-list')) {
+    $('#admin-support-list').innerHTML = supportTickets.length
+      ? supportTickets.map((t) => `
+        <div class="glass-card admin-row">
+          <div style="flex:1;min-width:200px;">
+            <strong>🎧 #${esc(t.id)} · ${esc(t.userName)} (${esc(t.userRole)})</strong>
+            <div class="small">${esc(t.subject)}</div>
+            <div class="muted small">${new Date(t.createdAt).toLocaleString()} · Status: <strong>${esc(t.status)}</strong></div>
+            ${t.adminReply ? `<div class="small" style="color:var(--online);margin-top:3px;">Reply: ${esc(t.adminReply)}</div>` : ''}
+          </div>
+          <div class="admin-actions">
+            ${t.status !== 'resolved' ? `
+              <input type="text" class="search-input" data-sup-reply-input="${esc(t.id)}" placeholder="Reply to user..." style="width:170px;padding:7px 10px;" />
+              <button type="button" class="btn btn-primary btn-sm" data-adm-sup-res="${esc(t.id)}">Resolve</button>
+            ` : '<span class="role-badge" style="color:var(--online);">✓ Resolved</span>'}
+          </div>
+        </div>
+      `).join('')
+      : '<div class="muted small">No support tickets yet.</div>';
+
+    $$('[data-adm-sup-res]').forEach((b) => {
+      b.onclick = async () => {
+        const tid = b.dataset.admSupRes;
+        const replyInput = $(`[data-sup-reply-input="${tid}"]`);
+        const reply = replyInput ? replyInput.value.trim() : '';
+        await api(`/api/admin/support/${tid}/resolve`, {
+          method: 'POST',
+          body: JSON.stringify({ reply: reply || 'Resolved by FrndConnect Support Desk.' })
+        });
+        showToast(`Ticket ${tid} resolved!`, 'success');
+        loadAdminOverview();
+      };
+    });
+  }
 
   // Safety Reports
   $('#admin-reports-list').innerHTML = reports.length
@@ -2245,15 +2469,30 @@ function renderAdminDashboard() {
 
   const cfg = adminDataCache.appConfig || {};
   if ($('#adm-cfg-version')) {
-    $('#adm-cfg-version').value = cfg.latestApkVersion || '2.4';
+    $('#adm-cfg-version').value = cfg.latestApkVersion || '2.5';
     $('#adm-cfg-min-version').value = cfg.minSupportedVersion || '2.0';
     $('#adm-cfg-announcement').value = cfg.announcement || '';
-    $('#adm-cfg-support').value = cfg.supportEmail || 'support@frndconnect.app';
+    $('#adm-cfg-support').value = cfg.supportEmail || pricingConfig.grievanceEmail || 'support@frndconnect.app';
+    $('#adm-cfg-entity').value = pricingConfig.entityName || 'FrndConnect Interactive Pvt Ltd';
+    $('#adm-cfg-officer').value = pricingConfig.grievanceOfficer || 'Admin Compliance Desk';
+    $('#adm-cfg-phone').value = pricingConfig.grievancePhone || '+91 44 4812 2026';
+    $('#adm-cfg-address').value = pricingConfig.officeAddress || 'Anna Nagar, Chennai - 600040';
     $('#adm-cfg-live').checked = cfg.liveRoomsEnabled !== false;
     $('#adm-cfg-reg').checked = cfg.registrationOpen !== false;
     $('#adm-cfg-force').checked = !!cfg.forceUpdate;
     $('#adm-cfg-maint').checked = !!cfg.maintenanceMode;
   }
+}
+
+function downloadCsvFile(filename, rows) {
+  const csv = rows.map((row) => row.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function applyAppConfig(cfg) {
@@ -2274,6 +2513,9 @@ function applyAppConfig(cfg) {
 
 function initAdmin() {
   $('#admin-refresh-btn').addEventListener('click', loadAdminOverview);
+  if ($('#admin-logout-btn')) {
+    $('#admin-logout-btn').addEventListener('click', () => $('#logout-btn').click());
+  }
   $('#admin-user-search').addEventListener('input', renderAdminDashboard);
   $('#admin-role-filter').addEventListener('change', renderAdminDashboard);
 
@@ -2289,6 +2531,112 @@ function initAdmin() {
   $('#admin-open-add-btn').addEventListener('click', () => {
     $('#admin-add-modal').classList.remove('hidden');
   });
+
+  if ($('#admin-edit-user-form')) {
+    $('#admin-edit-user-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const uid = $('#adm-edit-id').value;
+      const isListener = !$('#adm-edit-listener-fields').classList.contains('hidden');
+      const payload = {
+        name: $('#adm-edit-name').value.trim(),
+        age: Number($('#adm-edit-age').value),
+        city: $('#adm-edit-city').value.trim(),
+        bio: $('#adm-edit-bio').value.trim()
+      };
+      if (isListener) {
+        payload.audioRate = Number($('#adm-edit-audio').value || 15);
+        payload.videoRate = Number($('#adm-edit-video').value || 30);
+        payload.status = $('#adm-edit-status').value;
+      } else {
+        payload.coins = Number($('#adm-edit-coins').value || 0);
+      }
+      try {
+        await api(`/api/admin/users/${uid}/update`, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        $('#admin-edit-user-modal').classList.add('hidden');
+        showToast('User profile updated!', 'success');
+        loadAdminOverview();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
+
+  if ($('#admin-pricing-form')) {
+    $('#admin-pricing-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const packs = [];
+      $$('#admin-packs-editor .admin-pack-edit-row').forEach((row) => {
+        packs.push({
+          id: row.dataset.packId,
+          coins: Number(row.querySelector('.adm-pk-coins').value || 100),
+          priceInr: Number(row.querySelector('.adm-pk-price').value || 49),
+          tag: row.querySelector('.adm-pk-tag').value.trim() || 'Pack',
+          bonus: row.querySelector('.adm-pk-bonus').value.trim()
+        });
+      });
+      try {
+        await api('/api/admin/pricing', {
+          method: 'POST',
+          body: JSON.stringify({
+            platformCommissionPct: Number($('#adm-prc-comm').value || 20),
+            coinValueInr: Number($('#adm-prc-coin-val').value || 1),
+            minAudioRate: Number($('#adm-prc-min-audio').value || 10),
+            minVideoRate: Number($('#adm-prc-min-video').value || 20),
+            minPayoutCoins: Number($('#adm-prc-min-payout').value || 100),
+            coinPacks: packs
+          })
+        });
+        showToast('Pricing & Coin Packs updated live!', 'success');
+        loadAdminOverview();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
+
+  if ($('#admin-promo-form')) {
+    $('#admin-promo-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/admin/promos', {
+          method: 'POST',
+          body: JSON.stringify({
+            code: $('#adm-promo-code').value.trim().toUpperCase(),
+            bonusCoins: Number($('#adm-promo-bonus').value || 50),
+            title: $('#adm-promo-title').value.trim(),
+            minPriceInr: Number($('#adm-promo-min').value || 49)
+          })
+        });
+        $('#admin-promo-form').reset();
+        showToast('Promo code created!', 'success');
+        loadAdminOverview();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
+
+  if ($('#admin-export-tx-btn')) {
+    $('#admin-export-tx-btn').addEventListener('click', () => {
+      const txs = adminDataCache?.transactions || [];
+      downloadCsvFile('frndconnect-transactions.csv', [
+        ['ID', 'User', 'Type', 'Amount', 'PriceINR', 'Status', 'Label', 'CreatedAt'],
+        ...txs.map((t) => [t.id, t.userName, t.type, t.amount, t.priceInr || 0, t.payoutStatus || '', t.label, new Date(t.createdAt).toISOString()])
+      ]);
+    });
+  }
+  if ($('#admin-export-calls-btn')) {
+    $('#admin-export-calls-btn').addEventListener('click', () => {
+      const callsList = adminDataCache?.calls || [];
+      downloadCsvFile('frndconnect-calls.csv', [
+        ['ID', 'Caller', 'Listener', 'Type', 'DurationSec', 'CoinsCharged', 'Status', 'StartedAt'],
+        ...callsList.map((c) => [c.id, c.callerName, c.listenerName, c.type, c.durationSec || 0, c.coinsCharged || 0, c.status, new Date(c.startedAt).toISOString()])
+      ]);
+    });
+  }
 
   $('#admin-add-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2325,6 +2673,10 @@ function initAdmin() {
             minSupportedVersion: $('#adm-cfg-min-version').value.trim(),
             announcement: $('#adm-cfg-announcement').value.trim(),
             supportEmail: $('#adm-cfg-support').value.trim(),
+            entityName: $('#adm-cfg-entity')?.value.trim(),
+            grievanceOfficer: $('#adm-cfg-officer')?.value.trim(),
+            grievancePhone: $('#adm-cfg-phone')?.value.trim(),
+            officeAddress: $('#adm-cfg-address')?.value.trim(),
             liveRoomsEnabled: $('#adm-cfg-live').checked,
             registrationOpen: $('#adm-cfg-reg').checked,
             forceUpdate: $('#adm-cfg-force').checked,
@@ -2332,7 +2684,7 @@ function initAdmin() {
           })
         });
         applyAppConfig(appConfig);
-        showToast('APK & App Settings saved and broadcast live!', 'success');
+        showToast('APK & Legal Settings saved and broadcast live!', 'success');
         loadAdminOverview();
       } catch (err) {
         showToast(err.message, 'error');
@@ -2357,7 +2709,8 @@ async function bootstrap() {
   initModals();
 
   const params = new URLSearchParams(window.location.search);
-  if (params.get('mode') === 'admin') {
+  const isAdminMode = params.get('mode') === 'admin';
+  if (isAdminMode) {
     const adminBtn = $('#demo-admin-btn');
     if (adminBtn) {
       adminBtn.classList.remove('btn-ghost');
@@ -2377,6 +2730,9 @@ async function bootstrap() {
 
   try {
     const { user } = await api('/api/me');
+    if (isAdminMode && user.role !== 'admin') {
+      return;
+    }
     await enterApp(user);
   } catch {}
 }
