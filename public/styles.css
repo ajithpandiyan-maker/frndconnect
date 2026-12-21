@@ -1567,6 +1567,82 @@ html[data-theme="light"] .watermark-pattern {
   }
 }
 
+/* Professional Listener Studio Hero & Fixed Tariff */
+.studio-hero-card {
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: linear-gradient(145deg, rgba(109, 40, 217, 0.24), rgba(236, 72, 153, 0.16));
+  border-color: rgba(236, 72, 153, 0.3);
+}
+
+.studio-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.studio-hero-top .avatar-wrap img {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2.5px solid var(--accent-2);
+}
+
+.studio-hero-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.studio-quick-status {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.studio-status-pill-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 8px 10px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.studio-status-pill-btn.active {
+  background: var(--gradient);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 6px 18px rgba(236, 72, 153, 0.32);
+}
+
+.studio-tariff-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tariff-chip {
+  background: var(--bg-surface);
+  border: 1px solid rgba(236, 72, 153, 0.25);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tariff-chip strong {
+  font-size: 1.08rem;
+  color: var(--gold);
+}
+
 .seg-divider {
   width: 1px;
   height: 18px;
