@@ -332,37 +332,53 @@
 
       <!-- LISTENER STUDIO (FEMALE LISTENER) -->
       <section id="view-studio" class="view">
-        <header class="view-header">
-          <div>
-            <h2>Listener Studio</h2>
-            <p class="muted">Manage your availability, per-minute coin rates, and live incoming calls</p>
+        <div class="glass-card studio-hero-card">
+          <div class="studio-hero-top">
+            <div class="avatar-wrap">
+              <img id="studio-hero-avatar" src="/avatars/divya.jpg" alt="Listener" />
+              <span id="studio-hero-dot" class="status-dot online"></span>
+            </div>
+            <div class="studio-hero-info">
+              <div class="listener-name-row">
+                <h2 id="studio-hero-name" style="margin:0;font-size:1.25rem;">Divya</h2>
+                <span class="verified-badge" title="Verified Listener">✓</span>
+                <span id="studio-status-label" class="status-pill online" style="margin-left:auto;">● Online</span>
+              </div>
+              <p id="studio-hero-meta" class="muted small" style="margin:4px 0 0;">Creator Studio · Ready for Audio, Video &amp; Live</p>
+            </div>
           </div>
-        </header>
+
+          <div class="studio-quick-status" role="group" aria-label="Quick Availability">
+            <button type="button" class="studio-status-pill-btn active" data-quick-status="online">🟢 Online</button>
+            <button type="button" class="studio-status-pill-btn" data-quick-status="busy">🟡 Busy</button>
+            <button type="button" class="studio-status-pill-btn" data-quick-status="offline">⚫ Offline</button>
+          </div>
+        </div>
 
         <div class="studio-stats-row">
-          <div class="glass-card stat-box">
-            <span class="muted small">Current Status</span>
-            <strong id="studio-status-label" class="status-text-online">● Online</strong>
+          <div class="glass-card stat-box" id="studio-earned-card" style="cursor:pointer;">
+            <span class="muted small">Earned Balance</span>
+            <strong id="studio-earned-val" style="color:var(--gold);">💎 2,450</strong>
           </div>
           <div class="glass-card stat-box">
-            <span class="muted small">Earned Coins</span>
-            <strong id="studio-earned-val">💎 2,450</strong>
-          </div>
-          <div class="glass-card stat-box">
-            <span class="muted small">Total Calls</span>
+            <span class="muted small">Completed Calls</span>
             <strong id="studio-calls-val">318</strong>
           </div>
           <div class="glass-card stat-box">
             <span class="muted small">Listener Rating</span>
-            <strong id="studio-rating-val">★ 4.9</strong>
+            <strong id="studio-rating-val" style="color:var(--online);">★ 4.9</strong>
+          </div>
+          <div class="glass-card stat-box">
+            <span class="muted small">Admin Fixed Tariff</span>
+            <strong id="studio-fixed-rates-val" style="font-size:1rem;color:#f472b6;">₹4/m · ₹8/m</strong>
           </div>
         </div>
 
         <form id="go-live-form" class="glass-card panel-box go-live-card" style="margin-bottom:18px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
             <div>
-              <h3>🔴 Go Live with Users</h3>
-              <p class="muted small" style="margin:4px 0 0;">Broadcast an interactive Audio or Video Live Room & earn Gift Coins!</p>
+              <h3>🔴 Go Live Studio</h3>
+              <p class="muted small" style="margin:4px 0 0;">Host a fullscreen Audio or Video Live Room &amp; receive viewer gifts!</p>
             </div>
             <span class="live-pill-badge">LIVE BROADCAST</span>
           </div>
@@ -398,7 +414,20 @@
         </form>
 
         <form id="studio-settings-form" class="glass-card panel-box">
-          <h3>Availability & Call Rates</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h3 style="margin:0;">Call Preferences &amp; Standard Tariff</h3>
+            <span class="role-badge">🔒 Rates Managed by Admin</span>
+          </div>
+          <div class="studio-tariff-strip">
+            <div class="tariff-chip">
+              <span class="muted small">📞 Audio Call Rate</span>
+              <strong id="studio-tariff-audio">₹4 / min</strong>
+            </div>
+            <div class="tariff-chip">
+              <span class="muted small">📹 Video Call Rate</span>
+              <strong id="studio-tariff-video">₹8 / min</strong>
+            </div>
+          </div>
           <div class="field-row">
             <div class="field">
               <label for="studio-status">Availability Status</label>
@@ -416,17 +445,7 @@
               </div>
             </div>
           </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="studio-audio-rate">Audio Call Rate (Coins / min)</label>
-              <input id="studio-audio-rate" type="number" min="5" max="200" value="15" />
-            </div>
-            <div class="field">
-              <label for="studio-video-rate">Video Call Rate (Coins / min)</label>
-              <input id="studio-video-rate" type="number" min="10" max="300" value="30" />
-            </div>
-          </div>
-          <button type="submit" class="btn btn-primary">Save Studio Settings</button>
+          <button type="submit" class="btn btn-primary">Save Preferences</button>
         </form>
       </section>
 
@@ -641,12 +660,12 @@
             </div>
             <div class="field-row">
               <div class="field">
-                <label for="adm-prc-min-audio">Min Audio Rate (Coins/min)</label>
-                <input id="adm-prc-min-audio" type="number" min="5" value="10" required />
+                <label for="adm-prc-min-audio">Fixed Audio Call Rate (₹ / min)</label>
+                <input id="adm-prc-min-audio" type="number" min="1" value="4" required />
               </div>
               <div class="field">
-                <label for="adm-prc-min-video">Min Video Rate (Coins/min)</label>
-                <input id="adm-prc-min-video" type="number" min="10" value="20" required />
+                <label for="adm-prc-min-video">Fixed Video Call Rate (₹ / min)</label>
+                <input id="adm-prc-min-video" type="number" min="1" value="8" required />
               </div>
             </div>
             <div class="field">
@@ -1086,12 +1105,12 @@
         <div id="adm-edit-listener-fields" class="hidden">
           <div class="field-row">
             <div class="field">
-              <label for="adm-edit-audio">Audio Rate (🪙/m)</label>
-              <input id="adm-edit-audio" type="number" min="5" />
+              <label for="adm-edit-audio">Audio Rate (₹/m)</label>
+              <input id="adm-edit-audio" type="number" min="1" />
             </div>
             <div class="field">
-              <label for="adm-edit-video">Video Rate (🪙/m)</label>
-              <input id="adm-edit-video" type="number" min="10" />
+              <label for="adm-edit-video">Video Rate (₹/m)</label>
+              <input id="adm-edit-video" type="number" min="1" />
             </div>
           </div>
           <div class="field" style="margin-top:8px;">
