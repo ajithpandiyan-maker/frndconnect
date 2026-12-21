@@ -427,11 +427,12 @@ async function handleApi(req, res, urlObj) {
     };
 
     if (role === 'listener') {
+      const pcfg = db.pricingConfig || {};
       newUser.status = 'online';
       newUser.audioEnabled = true;
       newUser.videoEnabled = true;
-      newUser.audioRate = Math.max(5, Math.min(100, Number(body.audioRate || 15)));
-      newUser.videoRate = Math.max(10, Math.min(200, Number(body.videoRate || 30)));
+      newUser.audioRate = Math.max(1, Number(pcfg.fixedAudioRate || 4));
+      newUser.videoRate = Math.max(1, Number(pcfg.fixedVideoRate || 8));
       newUser.rating = 5.0;
       newUser.ratingCount = 0;
       newUser.totalCalls = 0;
@@ -536,11 +537,12 @@ async function handleApi(req, res, urlObj) {
       me.topics = body.topics.map((s) => String(s).trim()).filter(Boolean).slice(0, 8);
     }
     if (me.role === 'listener') {
+      const pcfg = db.pricingConfig || {};
       if (['online', 'busy', 'offline'].includes(body.status)) me.status = body.status;
       if (body.audioEnabled !== undefined) me.audioEnabled = Boolean(body.audioEnabled);
       if (body.videoEnabled !== undefined) me.videoEnabled = Boolean(body.videoEnabled);
-      if (body.audioRate !== undefined) me.audioRate = Math.max(5, Math.min(200, Number(body.audioRate)));
-      if (body.videoRate !== undefined) me.videoRate = Math.max(10, Math.min(300, Number(body.videoRate)));
+      me.audioRate = Math.max(1, Number(pcfg.fixedAudioRate || 4));
+      me.videoRate = Math.max(1, Number(pcfg.fixedVideoRate || 8));
     }
     saveStore(db);
     return sendJson(res, 200, { user: sanitizeUser(me, true) });
@@ -592,7 +594,12 @@ async function handleApi(req, res, urlObj) {
         );
       })
       .filter((u) => !favOnly || favSet.has(u.id))
-      .map((u) => ({ ...sanitizeUser(u), isFavorite: favSet.has(u.id) }))
+      .map((u) => ({
+        ...sanitizeUser(u),
+        audioRate: Math.max(1, Number(db.pricingConfig?.fixedAudioRate ?? u.audioRate ?? 4)),
+        videoRate: Math.max(1, Number(db.pricingConfig?.fixedVideoRate ?? u.videoRate ?? 8)),
+        isFavorite: favSet.has(u.id)
+      }))
       .sort((a, b) => {
         const diff = (statusRank[a.status] ?? 2) - (statusRank[b.status] ?? 2);
         return diff !== 0 ? diff : (b.rating || 0) - (a.rating || 0);
@@ -717,7 +724,9 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 400, { error: `${listener.name} accepts audio calls only right now` });
     }
 
-    const rate = type === 'video' ? (listener.videoRate || 30) : (listener.audioRate || 15);
+    const rate = type === 'video'
+      ? Math.max(1, Number(db.pricingConfig?.fixedVideoRate ?? listener.videoRate ?? 8))
+      : Math.max(1, Number(db.pricingConfig?.fixedAudioRate ?? listener.audioRate ?? 4));
     if ((me.coins || 0) < rate) {
       return sendJson(res, 402, {
         error: `Insufficient coins! You need at least ${rate} coins/min for a ${type} call.`,
@@ -1325,11 +1334,12 @@ async function handleApi(req, res, urlObj) {
         createdAt: Date.now()
       };
       if (role === 'listener') {
+        const pcfg = db.pricingConfig || {};
         created.status = 'online';
         created.audioEnabled = true;
         created.videoEnabled = true;
-        created.audioRate = Math.max(5, Number(body.audioRate || 15));
-        created.videoRate = Math.max(10, Number(body.videoRate || 30));
+        created.audioRate = Math.max(1, Number(body.audioRate || pcfg.fixedAudioRate || 4));
+        created.videoRate = Math.max(1, Number(body.videoRate || pcfg.fixedVideoRate || 8));
         created.rating = 5.0;
         created.ratingCount = 0;
         created.totalCalls = 0;
@@ -1396,10 +1406,10 @@ async function handleApi(req, res, urlObj) {
         }
       }
       if (body.audioRate !== undefined && target.role === 'listener') {
-        target.audioRate = Math.max(5, Number(body.audioRate));
+        target.audioRate = Math.max(1, Number(body.audioRate));
       }
       if (body.videoRate !== undefined && target.role === 'listener') {
-        target.videoRate = Math.max(10, Number(body.videoRate));
+        target.videoRate = Math.max(1, Number(body.videoRate));
       }
       if (['online', 'busy', 'offline'].includes(body.status) && target.role === 'listener') {
         target.status = body.status;
@@ -1463,11 +1473,21 @@ async function handleApi(req, res, urlObj) {
       const body = await readJsonBody(req);
       const pcfg = db.pricingConfig || {};
       if (body.platformCommissionPct !== undefined) pcfg.platformCommissionPct = Math.min(50, Math.max(0, Number(body.platformCommissionPct)));
-      if (body.minAudioRate !== undefined) pcfg.minAudioRate = Math.max(5, Number(body.minAudioRate));
-      if (body.minVideoRate !== undefined) pcfg.minVideoRate = Math.max(10, Number(body.minVideoRate));
+      if (body.fixedAudioRate !== undefined) pcfg.fixedAudioRate = Math.max(1, Number(body.fixedAudioRate));
+      if (body.fixedVideoRate !== undefined) pcfg.fixedVideoRate = Math.max(1, Number(body.fixedVideoRate));
+      if (body.minAudioRate !== undefined) pcfg.minAudioRate = Math.max(1, Number(body.minAudioRate));
+      if (body.minVideoRate !== undefined) pcfg.minVideoRate = Math.max(1, Number(body.minVideoRate));
       if (body.minPayoutCoins !== undefined) pcfg.minPayoutCoins = Math.max(50, Number(body.minPayoutCoins));
       if (body.coinValueInr !== undefined) pcfg.coinValueInr = Math.max(0.5, Math.min(10, Number(body.coinValueInr)));
+      pcfg.ratesMigrated = true;
       db.pricingConfig = pcfg;
+
+      for (const u of db.users) {
+        if (u.role === 'listener') {
+          u.audioRate = Math.max(1, Number(pcfg.fixedAudioRate || 4));
+          u.videoRate = Math.max(1, Number(pcfg.fixedVideoRate || 8));
+        }
+      }
 
       if (Array.isArray(body.coinPacks) && body.coinPacks.length) {
         db.coinPacks = body.coinPacks.map((p, idx) => ({
