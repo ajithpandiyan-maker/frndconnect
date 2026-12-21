@@ -555,7 +555,11 @@
         </div>
 
         <div id="recharge-packs-section">
-          <h3 style="margin: 20px 0 12px;">Recharge Coin Packs</h3>
+          <h3 style="margin: 20px 0 8px;">Recharge Coin Packs</h3>
+          <div class="promo-apply-row">
+            <input id="wallet-promo-input" type="text" class="search-input" placeholder="Promo code (e.g. WELCOME50)" style="text-transform:uppercase;" />
+          </div>
+          <div id="wallet-promos-hint" class="chip-row" style="margin:8px 0 12px;"></div>
           <div id="coin-packs-grid" class="coin-packs-grid"></div>
         </div>
 
@@ -586,6 +590,7 @@
           <div class="header-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
             <button id="admin-refresh-btn" class="btn btn-surface btn-sm" type="button">↻ Refresh</button>
             <button id="admin-open-add-btn" class="btn btn-primary btn-sm" type="button">+ Add User / Listener</button>
+            <button id="admin-logout-btn" class="btn btn-danger btn-sm" type="button">Sign Out</button>
           </div>
         </header>
 
@@ -594,9 +599,10 @@
         <div class="admin-tabs">
           <button class="admin-tab active" data-admin-tab="users">👥 Users & Listeners</button>
           <button class="admin-tab" data-admin-tab="live">🔴 Live & Calls</button>
+          <button class="admin-tab" data-admin-tab="pricing">🎁 Promos & Pricing</button>
           <button class="admin-tab" data-admin-tab="finance">💰 Revenue & Payouts</button>
-          <button class="admin-tab" data-admin-tab="reports">🚩 Safety Reports</button>
-          <button class="admin-tab" data-admin-tab="app">📱 App & APK Control</button>
+          <button class="admin-tab" data-admin-tab="reports">🎧 Support & Reports</button>
+          <button class="admin-tab" data-admin-tab="app">📱 App, Legal & APK</button>
         </div>
 
         <div id="admin-panel-users" class="admin-tab-panel">
@@ -606,6 +612,8 @@
               <option value="">All Roles</option>
               <option value="user">Male Users</option>
               <option value="listener">Female Listeners</option>
+              <option value="suspended">Suspended Only</option>
+              <option value="unverified">Unverified KYC</option>
             </select>
           </div>
           <div id="admin-users-list" class="admin-list"></div>
@@ -614,11 +622,75 @@
         <div id="admin-panel-live" class="admin-tab-panel hidden">
           <h3 style="margin:0 0 10px;">Active Live Streams</h3>
           <div id="admin-live-list" class="admin-list" style="margin-bottom:20px;"></div>
-          <h3 style="margin:0 0 10px;">Recent Audio & Video Calls</h3>
+          <h3 style="margin:0 0 10px;">Audio & Video Calls (Force End Active)</h3>
           <div id="admin-calls-list" class="admin-list"></div>
         </div>
 
+        <div id="admin-panel-pricing" class="admin-tab-panel hidden">
+          <form id="admin-pricing-form" class="glass-card panel-box" style="margin-bottom:18px;">
+            <h3>💸 Platform Pricing, Commission &amp; Coin Packs</h3>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-prc-comm">Platform Commission (%)</label>
+                <input id="adm-prc-comm" type="number" min="0" max="50" value="20" required />
+              </div>
+              <div class="field">
+                <label for="adm-prc-coin-val">Coin Value (₹ per Coin)</label>
+                <input id="adm-prc-coin-val" type="number" step="0.1" min="0.5" max="10" value="1" required />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-prc-min-audio">Min Audio Rate (Coins/min)</label>
+                <input id="adm-prc-min-audio" type="number" min="5" value="10" required />
+              </div>
+              <div class="field">
+                <label for="adm-prc-min-video">Min Video Rate (Coins/min)</label>
+                <input id="adm-prc-min-video" type="number" min="10" value="20" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="adm-prc-min-payout">Min Listener Withdraw Coins</label>
+              <input id="adm-prc-min-payout" type="number" min="50" value="100" required />
+            </div>
+            <h4 style="margin:8px 0 4px;">Coin Recharge Packs</h4>
+            <div id="admin-packs-editor" class="admin-list"></div>
+            <button type="submit" class="btn btn-primary">Save Pricing &amp; Coin Packs</button>
+          </form>
+
+          <form id="admin-promo-form" class="glass-card panel-box" style="margin-bottom:16px;">
+            <h3>🎁 Promo &amp; Bonus Coin Coupons</h3>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-promo-code">Promo Code</label>
+                <input id="adm-promo-code" type="text" placeholder="FESTIVAL100" style="text-transform:uppercase;" required />
+              </div>
+              <div class="field">
+                <label for="adm-promo-bonus">Bonus Coins</label>
+                <input id="adm-promo-bonus" type="number" min="5" value="50" required />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-promo-title">Offer Title</label>
+                <input id="adm-promo-title" type="text" placeholder="Festival Bonus (+50 Coins)" required />
+              </div>
+              <div class="field">
+                <label for="adm-promo-min">Min Recharge Pack (₹)</label>
+                <input id="adm-promo-min" type="number" min="0" value="49" required />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">+ Create Promo Code</button>
+          </form>
+          <div id="admin-promos-list" class="admin-list"></div>
+        </div>
+
         <div id="admin-panel-finance" class="admin-tab-panel hidden">
+          <div id="admin-finance-summary" class="glass-card panel-box" style="margin-bottom:18px;"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+            <button id="admin-export-tx-btn" type="button" class="btn btn-surface btn-sm">⬇ Export Transactions CSV</button>
+            <button id="admin-export-calls-btn" type="button" class="btn btn-surface btn-sm">⬇ Export Calls CSV</button>
+          </div>
           <h3 style="margin:0 0 10px;">Listener Payout Requests</h3>
           <div id="admin-payouts-list" class="admin-list" style="margin-bottom:20px;"></div>
           <h3 style="margin:0 0 10px;">Recent Coin Transactions</h3>
@@ -626,18 +698,20 @@
         </div>
 
         <div id="admin-panel-reports" class="admin-tab-panel hidden">
-          <h3 style="margin:0 0 10px;">Safety & Abuse Reports</h3>
+          <h3 style="margin:0 0 10px;">🎧 Support &amp; Help Tickets</h3>
+          <div id="admin-support-list" class="admin-list" style="margin-bottom:20px;"></div>
+          <h3 style="margin:0 0 10px;">🚩 Safety &amp; Abuse Reports</h3>
           <div id="admin-reports-list" class="admin-list"></div>
         </div>
 
         <div id="admin-panel-app" class="admin-tab-panel hidden">
           <form id="admin-app-config-form" class="glass-card panel-box">
-            <h3>📱 Mobile APK &amp; Platform Controls</h3>
-            <p class="muted small">Control live APK version notice, announcement banner, signups, and maintenance mode across all Android &amp; web users.</p>
+            <h3>📱 Mobile APK, Legal &amp; Grievance Desk</h3>
+            <p class="muted small">Control live APK version notice, announcement banner, signups, maintenance mode, and legal compliance contacts.</p>
             <div class="field-row">
               <div class="field">
                 <label for="adm-cfg-version">Latest APK Version</label>
-                <input id="adm-cfg-version" type="text" placeholder="2.4" required />
+                <input id="adm-cfg-version" type="text" placeholder="2.5" required />
               </div>
               <div class="field">
                 <label for="adm-cfg-min-version">Minimum Supported Version</label>
@@ -648,9 +722,29 @@
               <label for="adm-cfg-announcement">Live App Announcement Banner (optional)</label>
               <input id="adm-cfg-announcement" type="text" maxlength="240" placeholder="e.g. Weekend 2x Bonus Coins live now!" />
             </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-cfg-entity">Entity / Company Name</label>
+                <input id="adm-cfg-entity" type="text" placeholder="FrndConnect Interactive Pvt Ltd" />
+              </div>
+              <div class="field">
+                <label for="adm-cfg-officer">Grievance Officer</label>
+                <input id="adm-cfg-officer" type="text" placeholder="Admin Compliance Desk" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="adm-cfg-support">Support / Grievance Email</label>
+                <input id="adm-cfg-support" type="email" placeholder="support@frndconnect.app" />
+              </div>
+              <div class="field">
+                <label for="adm-cfg-phone">Support Phone</label>
+                <input id="adm-cfg-phone" type="text" placeholder="+91 44 4812 2026" />
+              </div>
+            </div>
             <div class="field">
-              <label for="adm-cfg-support">Support Email (shown in Privacy &amp; Help)</label>
-              <input id="adm-cfg-support" type="email" placeholder="support@frndconnect.app" />
+              <label for="adm-cfg-address">Office Address</label>
+              <input id="adm-cfg-address" type="text" placeholder="Anna Nagar, Chennai - 600040" />
             </div>
             <div class="toggle-row">
               <label class="check-pill"><input id="adm-cfg-live" type="checkbox" checked /> Live Rooms Enabled</label>
@@ -717,6 +811,17 @@
             <button type="submit" class="btn btn-primary">Save Profile</button>
           </form>
         </div>
+
+        <div class="glass-card panel-box" style="margin-top:16px;">
+          <h3>🎧 Help &amp; Support Desk</h3>
+          <p class="muted small">Need help with coin recharge, payouts, or a call issue? Send a ticket directly to Admin.</p>
+          <form id="support-form" class="promo-apply-row" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="support-subject" type="text" class="search-input" maxlength="160" placeholder="Describe your issue or question..." required style="flex:1;min-width:200px;" />
+            <button type="submit" class="btn btn-primary btn-sm">Send Ticket</button>
+          </form>
+          <div id="my-support-list" class="admin-list"></div>
+          <p class="muted small" style="margin:4px 0 0;"><a href="/privacy" target="_blank" style="color:#f472b6;">Privacy Policy &amp; Grievance Details</a></p>
+        </div>
       </section>
     </main>
   </div>
@@ -729,6 +834,9 @@
         <button class="icon-btn modal-close" data-close="recharge-modal">✕</button>
       </div>
       <p class="muted small" id="recharge-modal-note">Choose a pack to instantly top up your wallet.</p>
+      <div class="promo-apply-row" style="margin-top:8px;">
+        <input id="modal-promo-input" type="text" class="search-input" placeholder="Promo code (optional e.g. WELCOME50)" style="text-transform:uppercase;" />
+      </div>
       <div id="modal-packs-grid" class="coin-packs-grid" style="margin-top:12px;"></div>
     </div>
   </div>
@@ -942,6 +1050,64 @@
           </div>
         </div>
         <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADMIN EDIT USER / LISTENER -->
+  <div id="admin-edit-user-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="adm-edit-title">✏️ Edit User / Listener</h3>
+        <button class="icon-btn modal-close" data-close="admin-edit-user-modal">✕</button>
+      </div>
+      <form id="admin-edit-user-form" class="auth-form">
+        <input id="adm-edit-id" type="hidden" />
+        <div class="field-row">
+          <div class="field">
+            <label for="adm-edit-name">Name</label>
+            <input id="adm-edit-name" type="text" required />
+          </div>
+          <div class="field">
+            <label for="adm-edit-age">Age</label>
+            <input id="adm-edit-age" type="number" min="18" max="99" required />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="adm-edit-city">City</label>
+            <input id="adm-edit-city" type="text" />
+          </div>
+          <div class="field" id="adm-edit-coins-wrap">
+            <label for="adm-edit-coins">Coin Balance</label>
+            <input id="adm-edit-coins" type="number" min="0" />
+          </div>
+        </div>
+        <div id="adm-edit-listener-fields" class="hidden">
+          <div class="field-row">
+            <div class="field">
+              <label for="adm-edit-audio">Audio Rate (🪙/m)</label>
+              <input id="adm-edit-audio" type="number" min="5" />
+            </div>
+            <div class="field">
+              <label for="adm-edit-video">Video Rate (🪙/m)</label>
+              <input id="adm-edit-video" type="number" min="10" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:8px;">
+            <label for="adm-edit-status">Status</label>
+            <select id="adm-edit-status">
+              <option value="online">Online</option>
+              <option value="busy">Busy</option>
+              <option value="offline">Offline</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="adm-edit-bio">Bio</label>
+          <textarea id="adm-edit-bio" rows="2" maxlength="400"></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Save Changes</button>
       </form>
     </div>
   </div>
