@@ -1545,6 +1545,28 @@ html[data-theme="light"] .watermark-pattern {
   text-align: center;
 }
 
+.promo-apply-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.admin-pack-edit-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+@media (max-width: 600px) {
+  .admin-pack-edit-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .seg-divider {
   width: 1px;
   height: 18px;
